@@ -4434,8 +4434,8 @@ func HandleGraphQL(c *fiber.Ctx) error {
 	case "GET_MANGA_SCREEN", "GET_MANGA_META", "GET_MANGA_READER", "GET_MANGA_TRACK_RECORDS", "GetMangaTrackRecords", "getMangaTrackRecords", "GET_MANGA_CATEGORIES", "GetManga", "GetMangaCategories", "GetMangaMeta", "GetMangaReader", "GetMangaScreen", "manga":
 		var id int64
 		for _, key := range []string{"id", "mangaId", "manga_id"} {
-			if val, ok := req.Variables[key].(float64); ok && val > 0 {
-				id = int64(val)
+			if v, ok := toInt64(req.Variables[key]); ok && v > 0 {
+				id = v
 				break
 			} else if s, ok := req.Variables[key].(string); ok && s != "" {
 				if parsed, err := strconv.ParseInt(s, 10, 64); err == nil && parsed > 0 {
@@ -4447,8 +4447,8 @@ func HandleGraphQL(c *fiber.Ctx) error {
 		if id == 0 {
 			if input, ok := req.Variables["input"].(map[string]interface{}); ok {
 				for _, key := range []string{"id", "mangaId", "manga_id"} {
-					if val, ok := input[key].(float64); ok && val > 0 {
-						id = int64(val)
+					if v, ok := toInt64(input[key]); ok && v > 0 {
+						id = v
 						break
 					} else if s, ok := input[key].(string); ok && s != "" {
 						if parsed, err := strconv.ParseInt(s, 10, 64); err == nil && parsed > 0 {
@@ -4522,13 +4522,16 @@ func HandleGraphQL(c *fiber.Ctx) error {
 					}
 				}
 			}
-			if predText, _ := sources.PredictNextChapter(c.Context(), id); predText != "" {
-				mangaMetaNodes = append(mangaMetaNodes, map[string]interface{}{
-					"mangaId":    id,
-					"key":        "next_chapter_expected",
-					"value":      predText,
-					"__typename": "MangaMetaType",
-				})
+			statusStr, _ := mangaData["status"].(string)
+			if statusStr != "COMPLETED" && statusStr != "LICENSED" {
+				if predText, _ := sources.PredictNextChapter(c.Context(), id); predText != "" {
+					mangaMetaNodes = append(mangaMetaNodes, map[string]interface{}{
+						"mangaId":    id,
+						"key":        "next_chapter_expected",
+						"value":      predText,
+						"__typename": "MangaMetaType",
+					})
+				}
 			}
 		}
 		mangaData["meta"] = mangaMetaNodes
@@ -6881,8 +6884,10 @@ func fetchMangaGraphQLNodes(ctx context.Context, filter MangaGraphQLFilter) ([]m
 			if metas == nil {
 				metas = []map[string]interface{}{}
 			}
-			// Add next chapter prediction for ongoing manga
-			if statusInt, ok := node["status"].(int); (ok && statusInt != 2) || !ok {
+			// Add next chapter prediction for ongoing/hiatus manga
+			statusStr, isStr := node["status"].(string)
+			isCompleted := isStr && (statusStr == "COMPLETED" || statusStr == "LICENSED")
+			if !isCompleted {
 				if predText, _ := sources.PredictNextChapter(ctx, mId); predText != "" {
 					metas = append(metas, map[string]interface{}{
 						"mangaId":    mId,

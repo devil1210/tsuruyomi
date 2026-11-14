@@ -18,9 +18,9 @@ func PredictNextChapter(ctx context.Context, mangaID int64) (string, int) {
 	}
 
 	rows, err := database.DB.Query(ctx, `
-		SELECT date_upload 
+		SELECT COALESCE(NULLIF(date_upload, 0), fetched_at * 1000) 
 		FROM suwayomi.chapter 
-		WHERE manga = $1 AND date_upload > 0 
+		WHERE manga = $1 AND (date_upload > 0 OR fetched_at > 0) 
 		ORDER BY source_order DESC 
 		LIMIT 15
 	`, mangaID)
@@ -103,6 +103,12 @@ func PredictNextChapter(ctx context.Context, mangaID int64) (string, int) {
 	}
 
 	anchor := history[0]
+	daysSinceLastRelease := int(math.Round(today.Sub(anchor).Hours() / 24))
+	// Hiatus detection: 4 release cycles without a new chapter
+	if daysSinceLastRelease > medianGap*4 {
+		return "En pausa (Hiatus)", -1
+	}
+
 	due := anchor.AddDate(0, 0, medianGap)
 	for due.Before(today) {
 		due = due.AddDate(0, 0, medianGap)
@@ -118,9 +124,9 @@ func PredictNextChapter(ctx context.Context, mangaID int64) (string, int) {
 	case 0:
 		text = "Esperado hoy"
 	case 1:
-		text = "Esperado mañana (en 1 día)"
+		text = "Mañana (en 1 día)"
 	default:
-		text = fmt.Sprintf("Esperado en %d días", daysUntil)
+		text = fmt.Sprintf("En %d días", daysUntil)
 	}
 
 	return text, daysUntil

@@ -858,11 +858,17 @@ func GetOpdsSeriesChapters(c *fiber.Ctx) error {
 		if ch.Scanlator != nil && *ch.Scanlator != "" {
 			scan = "Scanlator: " + *ch.Scanlator + " | "
 		}
-		progressInfo := fmt.Sprintf("Page: %d/%d", ch.LastPageRead, ch.PageCount)
+		readPageDisplay := ch.LastPageRead
+		var lastPageInt *int
+		if ch.LastPageRead > 0 {
+			readPageDisplay = ch.LastPageRead + 1
+			val := ch.LastPageRead + 1
+			lastPageInt = &val
+		}
+		progressInfo := fmt.Sprintf("Page: %d/%d", readPageDisplay, ch.PageCount)
 		content := scan + progressInfo
 
 		pageCountInt := ch.PageCount
-		lastPageInt := ch.LastPageRead
 		var lastReadDateStr string
 		if ch.LastReadAt > 0 {
 			lastReadDateStr = formatRFC3339(time.Unix(ch.LastReadAt, 0))
@@ -883,7 +889,7 @@ func GetOpdsSeriesChapters(c *fiber.Ctx) error {
 				Type:            OpdsMimeJpeg,
 				Title:           "Stream Chapter Pages",
 				PseCount:        &pageCountInt,
-				PseLastRead:     &lastPageInt,
+				PseLastRead:     lastPageInt,
 				PseLastReadDate: lastReadDateStr,
 			},
 			// Chapter First Page Image Link

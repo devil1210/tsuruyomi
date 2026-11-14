@@ -865,11 +865,15 @@ func GetOpds2History(c *fiber.Ctx) error {
 
 		readDate := formatRFC3339(time.Unix(lastReadAt, 0))
 		statusGlyph := BuildOpdsChapterGlyph(isRead, lastPage, false)
+		readPageDisplay := lastPage
+		if lastPage > 0 {
+			readPageDisplay = lastPage + 1
+		}
 		pubs = append(pubs, Opds2Publication{
 			Metadata: Opds2Metadata{
 				Title:       fmt.Sprintf("%s %s: %s", statusGlyph, mTitle, chName),
 				Modified:    readDate,
-				Description: fmt.Sprintf("Last read at %s (page %d/%d)", readDate, lastPage, pageCount),
+				Description: fmt.Sprintf("Last read at %s (page %d/%d)", readDate, readPageDisplay, pageCount),
 				Author: &Opds2Author{
 					Name: mTitle,
 				},
