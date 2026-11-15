@@ -5,6 +5,11 @@ var savedPageBeforeRotate=null;
 var useSmartOrientation=(rmObj,rdObj,mangaObj)=>{
   (0,Y.useEffect)(()=>{
     const K="tsuruyomi_smart_orientation_v2";
+    let momentumRafId=null;
+    const stopMomentum=()=>{
+      if(momentumRafId){cancelAnimationFrame(momentumRafId);momentumRafId=null}
+    };
+    let timer1=null,timer2=null,timer3=null;
     const getCfg=()=>{
       try{
         let raw=localStorage.getItem(K);
@@ -56,7 +61,6 @@ var useSmartOrientation=(rmObj,rdObj,mangaObj)=>{
     };
 
     checkOrientation();
-    let timer1,timer2,timer3;
     const onRotate=()=>{
       if(savedPageBeforeRotate==null){
         try{
@@ -92,11 +96,6 @@ var useSmartOrientation=(rmObj,rdObj,mangaObj)=>{
     let touchStartX=0,touchStartY=0,initialScrollTop=0;
     let isTouchActive=!1,isHorizGesture=!1;
     let touchHistory=[];
-    let momentumRafId=null;
-
-    const stopMomentum=()=>{
-      if(momentumRafId){cancelAnimationFrame(momentumRafId);momentumRafId=null}
-    };
 
     const onTouchStart=e=>{
       if(!document.documentElement.getAttribute("data-tsuruyomi-webtoon-horizontal"))return;
@@ -254,8 +253,10 @@ var useSmartOrientation=(rmObj,rdObj,mangaObj)=>{
       }
       window.removeEventListener("tsuruyomi:orientation-config-changed",checkOrientation);
       document.documentElement.removeAttribute("data-tsuruyomi-webtoon-horizontal");
-      clearTimeout(timer);
+      stopMomentum();
+      clearTimeout(timer1);
       clearTimeout(timer2);
+      clearTimeout(timer3);
     };
   },[rmObj?.value,rdObj?.value,mangaObj]);
 };
