@@ -2,7 +2,7 @@ import{t as e}from"./Slider-BwytRD0-.js";import{$i as t,Ai as n,Bo as r,Di as i,
   let K="tsuruyomi_smart_orientation_v2",
       [c,sc]=(0,W.useState)(()=>{
         try{let raw=localStorage.getItem(K);if(raw)return JSON.parse(raw)}catch(e){}
-        return{enabled:!1,mode:"disabled",direction:"auto",protectWebtoon:!0,rotateWebtoonLandscape:!0}
+        return{enabled:!0,mode:"continuous_horizontal",direction:"auto",protectWebtoon:!0,rotateWebtoonLandscape:!0}
       }),
       up=nc=>{
         sc(nc);
