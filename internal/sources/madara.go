@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -262,39 +263,25 @@ func ParseSpanishOrEnglishDate(dateStr string) int64 {
 		return now.AddDate(0, 0, -1).UnixMilli()
 	}
 
-	// Check relative dates in Spanish: "hace 2 días", "hace 3 semanas", "hace 5 horas"
-	// Also English: "2 days ago", "3 weeks ago"
-	if strings.HasPrefix(lower, "hace") || strings.Contains(lower, "ago") {
-		var num int
-		var unit string
-		if strings.HasPrefix(lower, "hace") {
-			parts := strings.Fields(lower)
-			if len(parts) >= 3 {
-				_, _ = fmt.Sscan(parts[1], &num)
-				unit = parts[2]
-			}
-		} else if strings.Contains(lower, "ago") {
-			parts := strings.Fields(lower)
-			if len(parts) >= 2 {
-				_, _ = fmt.Sscan(parts[0], &num)
-				unit = parts[1]
-			}
-		}
-		if num > 0 {
+	// Check relative dates: "hace 2 días", "2 days ago", "1mo", "2mo", "1y", "3h", "30m", "hace 1 mes"
+	reRel := regexp.MustCompile(`(?i)(?:hace\s+)?(\d+)\s*([a-zA-Záéíóúñ]+)(?:\s+ago)?`)
+	if m := reRel.FindStringSubmatch(lower); len(m) == 3 {
+		if num, err := strconv.Atoi(m[1]); err == nil && num > 0 {
+			unit := strings.ToLower(m[2])
 			switch {
-			case strings.HasPrefix(unit, "segundo") || strings.HasPrefix(unit, "sec"):
+			case strings.HasPrefix(unit, "seg") || strings.HasPrefix(unit, "sec") || unit == "s":
 				return now.Add(-time.Duration(num) * time.Second).UnixMilli()
-			case strings.HasPrefix(unit, "minuto") || strings.HasPrefix(unit, "min"):
-				return now.Add(-time.Duration(num) * time.Minute).UnixMilli()
-			case strings.HasPrefix(unit, "hora") || strings.HasPrefix(unit, "hour"):
-				return now.Add(-time.Duration(num) * time.Hour).UnixMilli()
-			case strings.HasPrefix(unit, "dia") || strings.HasPrefix(unit, "día") || strings.HasPrefix(unit, "day"):
-				return now.AddDate(0, 0, -num).UnixMilli()
-			case strings.HasPrefix(unit, "semana") || strings.HasPrefix(unit, "week"):
-				return now.AddDate(0, 0, -num*7).UnixMilli()
-			case strings.HasPrefix(unit, "mes") || strings.HasPrefix(unit, "month"):
+			case unit == "mo" || strings.HasPrefix(unit, "mes") || strings.HasPrefix(unit, "mon"):
 				return now.AddDate(0, -num, 0).UnixMilli()
-			case strings.HasPrefix(unit, "año") || strings.HasPrefix(unit, "ano") || strings.HasPrefix(unit, "year"):
+			case strings.HasPrefix(unit, "min") || unit == "m":
+				return now.Add(-time.Duration(num) * time.Minute).UnixMilli()
+			case strings.HasPrefix(unit, "hor") || strings.HasPrefix(unit, "hour") || strings.HasPrefix(unit, "hr") || unit == "h":
+				return now.Add(-time.Duration(num) * time.Hour).UnixMilli()
+			case strings.HasPrefix(unit, "dia") || strings.HasPrefix(unit, "día") || strings.HasPrefix(unit, "day") || unit == "d":
+				return now.AddDate(0, 0, -num).UnixMilli()
+			case strings.HasPrefix(unit, "sem") || strings.HasPrefix(unit, "week") || unit == "w" || strings.HasPrefix(unit, "wk"):
+				return now.AddDate(0, 0, -num*7).UnixMilli()
+			case strings.HasPrefix(unit, "año") || strings.HasPrefix(unit, "ano") || strings.HasPrefix(unit, "year") || strings.HasPrefix(unit, "yr") || unit == "y" || unit == "a":
 				return now.AddDate(-num, 0, 0).UnixMilli()
 			}
 		}
@@ -348,6 +335,9 @@ func ParseSpanishOrEnglishDate(dateStr string) int64 {
 
 	for _, layout := range layouts {
 		if t, err := time.Parse(layout, normalized); err == nil {
+			if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+				t = t.Add(12 * time.Hour)
+			}
 			return t.UnixMilli()
 		}
 	}

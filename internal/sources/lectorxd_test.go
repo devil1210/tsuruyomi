@@ -132,4 +132,64 @@ func TestParseLectorXDRelativeDate(t *testing.T) {
 	if dHoy <= d8 {
 		t.Errorf("Expected hoy to be newer than 8d")
 	}
+
+	d1mo := parseLectorXDRelativeDate("1mo")
+	if d1mo == 0 {
+		t.Errorf("Expected non-zero timestamp for 1mo")
+	}
+	if d1mo >= d18 {
+		t.Errorf("Expected 1mo to be older than 18d: %d vs %d", d1mo, d18)
+	}
+
+	d1y := parseLectorXDRelativeDate("1y")
+	if d1y == 0 {
+		t.Errorf("Expected non-zero timestamp for 1y")
+	}
+	if d1y >= d1mo {
+		t.Errorf("Expected 1y to be older than 1mo: %d vs %d", d1y, d1mo)
+	}
+}
+
+func TestLectorXDAstroIslandParsing(t *testing.T) {
+	mockHTML := `
+	<html>
+	<head>
+		<script>
+		const mangaSlug = "test-slug";
+		const mangaType = "manga";
+		const chaptersList = [{"chapter":"70"},{"chapter":"70.1"}];
+		</script>
+	</head>
+	<body>
+		<astro-island uid="test-uid" component-url="/_astro/Chapters.js" props="{&quot;chapters&quot;:[1,[[0,{&quot;chapter&quot;:[0,&quot;70.1&quot;],&quot;publishAt&quot;:[0,&quot;2026-10-09T00:00:00.000Z&quot;],&quot;createdAt&quot;:[0,&quot;2026-10-12T18:04:54.628Z&quot;]}],[0,{&quot;chapter&quot;:[0,&quot;70&quot;],&quot;publishAt&quot;:[0,&quot;2025-10-09T00:00:00.000Z&quot;],&quot;createdAt&quot;:[0,&quot;2025-10-12T18:04:54.628Z&quot;]}]]]}"></astro-island>
+	</body>
+	</html>
+	`
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(mockHTML))
+	}))
+	defer mockServer.Close()
+
+	h := &LectorXDHandler{
+		name:    "LectorXD",
+		baseURL: mockServer.URL,
+	}
+
+	chapters, err := h.GetChapterList(context.Background(), "/manga/test-slug")
+	if err != nil {
+		t.Fatalf("GetChapterList failed: %v", err)
+	}
+	if len(chapters) != 2 {
+		t.Fatalf("Expected 2 chapters, got %d", len(chapters))
+	}
+	if chapters[0].DateUpload == 0 {
+		t.Errorf("Chapter 70.1 should have DateUpload parsed from Astro island props")
+	}
+	if chapters[1].DateUpload == 0 {
+		t.Errorf("Chapter 70 should have DateUpload parsed from Astro island props")
+	}
+	if chapters[0].DateUpload <= chapters[1].DateUpload {
+		t.Errorf("Chapter 70.1 should be newer than 70")
+	}
 }

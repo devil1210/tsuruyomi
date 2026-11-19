@@ -29,6 +29,8 @@ func TestParseSpanishOrEnglishDate(t *testing.T) {
 		{"30 Set 2026", "2026-09-30"},
 		{"14 de octubre de 2026", "2026-10-14"},
 		{"November 3, 2026", "2026-11-03"},
+		{"17 Dec. 2025", "2025-12-17"},
+		{"17 Dec 2025", "2025-12-17"},
 	}
 
 	for _, tc := range tests {
@@ -40,6 +42,20 @@ func TestParseSpanishOrEnglishDate(t *testing.T) {
 		parsed := time.UnixMilli(ts).UTC().Format("2006-01-02")
 		if parsed != tc.expected {
 			t.Errorf("ParseSpanishOrEnglishDate(%q) = %s, expected %s", tc.input, parsed, tc.expected)
+		}
+		// Check that in UTC-3 (America/Santiago) the calendar day does not shift backwards
+		chileDate := time.UnixMilli(ts).In(time.FixedZone("CLT", -3*3600)).Format("2006-01-02")
+		if chileDate != tc.expected {
+			t.Errorf("ParseSpanishOrEnglishDate(%q) in UTC-3 shifted to %s, expected %s", tc.input, chileDate, tc.expected)
+		}
+	}
+
+	// Test relative dates
+	relTests := []string{"1mo", "2mo", "1y", "2d", "5h", "30m", "hace 2 días", "3 weeks ago", "hoy", "ayer"}
+	for _, rel := range relTests {
+		ts := ParseSpanishOrEnglishDate(rel)
+		if ts <= 0 {
+			t.Errorf("ParseSpanishOrEnglishDate(%q) failed to parse relative date, returned %d", rel, ts)
 		}
 	}
 }

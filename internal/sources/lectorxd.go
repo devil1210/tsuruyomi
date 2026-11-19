@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -165,7 +166,7 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 		targetURL = h.baseURL + "/" + strings.TrimLeft(mangaURL, "/")
 	}
 
-	html, err := FetchHTML(ctx, targetURL, h.baseURL+"/")
+	htmlContent, err := FetchHTML(ctx, targetURL, h.baseURL+"/")
 	if err != nil {
 		return nil, err
 	}
@@ -175,13 +176,69 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 	reType := regexp.MustCompile(`(?:const\s+mangaType\s*=\s*"([^"]+)"|"type"\s*:\s*"([^"]+)")`)
 	reList := regexp.MustCompile(`const\s+chaptersList\s*=\s*(\[.*?\]);`)
 
-	mSlugMatch := reSlug.FindStringSubmatch(html)
-	mTypeMatch := reType.FindStringSubmatch(html)
-	mListMatch := reList.FindStringSubmatch(html)
+	mSlugMatch := reSlug.FindStringSubmatch(htmlContent)
+	mTypeMatch := reType.FindStringSubmatch(htmlContent)
+	mListMatch := reList.FindStringSubmatch(htmlContent)
 
-	// Pre-extract chapter upload dates from DOM elements
+	// Pre-extract chapter upload dates from Astro Island props or DOM elements
 	chapterDates := make(map[string]int64)
-	if doc, errDoc := goquery.NewDocumentFromReader(strings.NewReader(html)); errDoc == nil {
+
+	reAstroProps := regexp.MustCompile(`<astro-island[^>]+props=['"]([^'"]*chapters[^'"]*)['"]`)
+	if mProps := reAstroProps.FindStringSubmatch(htmlContent); len(mProps) >= 2 {
+		rawProps := html.UnescapeString(mProps[1])
+		var props struct {
+			Chapters []json.RawMessage `json:"chapters"`
+		}
+		if err := json.Unmarshal([]byte(rawProps), &props); err == nil && len(props.Chapters) >= 2 {
+			var chList [][]json.RawMessage
+			if err := json.Unmarshal(props.Chapters[1], &chList); err == nil {
+				for _, entry := range chList {
+					if len(entry) < 2 {
+						continue
+					}
+					var fields struct {
+						Chapter   []json.RawMessage `json:"chapter"`
+						Title     []json.RawMessage `json:"title"`
+						PublishAt []json.RawMessage `json:"publishAt"`
+						CreatedAt []json.RawMessage `json:"createdAt"`
+					}
+					if err := json.Unmarshal(entry[1], &fields); err != nil {
+						continue
+					}
+					var chNum, pubAt, createAt string
+					if len(fields.Chapter) >= 2 {
+						_ = json.Unmarshal(fields.Chapter[1], &chNum)
+					}
+					if len(fields.PublishAt) >= 2 {
+						_ = json.Unmarshal(fields.PublishAt[1], &pubAt)
+					}
+					if len(fields.CreatedAt) >= 2 {
+						_ = json.Unmarshal(fields.CreatedAt[1], &createAt)
+					}
+
+					var ts int64
+					if pubAt != "" {
+						if t, err := time.Parse(time.RFC3339, pubAt); err == nil {
+							if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+								t = t.Add(12 * time.Hour)
+							}
+							ts = t.UnixMilli()
+						}
+					}
+					if ts == 0 && createAt != "" {
+						if t, err := time.Parse(time.RFC3339, createAt); err == nil {
+							ts = t.UnixMilli()
+						}
+					}
+					if chNum != "" && ts > 0 {
+						chapterDates[chNum] = ts
+					}
+				}
+			}
+		}
+	}
+
+	if doc, errDoc := goquery.NewDocumentFromReader(strings.NewReader(htmlContent)); errDoc == nil {
 		doc.Find("div.group").Each(func(i int, s *goquery.Selection) {
 			a := s.Find("a[href*='/leer/']").First()
 			href, _ := a.Attr("href")
@@ -193,7 +250,7 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 				return
 			}
 			chPart := strings.TrimSpace(strings.Split(parts[1], "?")[0])
-			if chPart == "" {
+			if chPart == "" || chapterDates[chPart] > 0 {
 				return
 			}
 
@@ -213,7 +270,7 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 
 	if len(mListMatch) < 2 {
 		// Fallback to scraping a[href*="/leer/"]
-		doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+		doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlContent))
 		if err != nil {
 			return nil, fmt.Errorf("parsing HTML for chapters: %w", err)
 		}
@@ -346,31 +403,34 @@ func parseLectorXDRelativeDate(dateStr string) int64 {
 		return now.Add(-24 * time.Hour).UnixMilli()
 	}
 
-	re := regexp.MustCompile(`(\d+)\s*([a-zA-Záéíóúñ]+)`)
+	re := regexp.MustCompile(`(?i)(?:hace\s+)?(\d+)\s*([a-zA-Záéíóúñ]+)(?:\s+ago)?`)
 	m := re.FindStringSubmatch(dateStr)
 	if len(m) == 3 {
 		n, err := strconv.Atoi(m[1])
 		if err == nil && n > 0 {
 			unit := m[2]
 			switch {
-			case strings.HasPrefix(unit, "d"): // d, dia, dias, días
+			case strings.HasPrefix(unit, "d"): // d, dia, dias, días, day, days
 				return now.Add(-time.Duration(n) * 24 * time.Hour).UnixMilli()
-			case strings.HasPrefix(unit, "h"): // h, hora, horas
+			case strings.HasPrefix(unit, "h"): // h, hora, horas, hour, hours
 				return now.Add(-time.Duration(n) * time.Hour).UnixMilli()
+			case unit == "mo" || strings.HasPrefix(unit, "mes") || strings.HasPrefix(unit, "mon"): // mo, mes, meses, month, months
+				return now.AddDate(0, -n, 0).UnixMilli()
 			case strings.HasPrefix(unit, "min") || unit == "m": // m, min, minuto, minutos
 				return now.Add(-time.Duration(n) * time.Minute).UnixMilli()
-			case strings.HasPrefix(unit, "sem") || strings.HasPrefix(unit, "w"): // sem, semanas, w
+			case strings.HasPrefix(unit, "sem") || strings.HasPrefix(unit, "w"): // sem, semanas, w, week, weeks
 				return now.Add(-time.Duration(n) * 7 * 24 * time.Hour).UnixMilli()
-			case strings.HasPrefix(unit, "mes"): // mes, meses
-				return now.Add(-time.Duration(n) * 30 * 24 * time.Hour).UnixMilli()
-			case strings.HasPrefix(unit, "a") || strings.HasPrefix(unit, "y"): // año, anos, a, year
-				return now.Add(-time.Duration(n) * 365 * 24 * time.Hour).UnixMilli()
+			case strings.HasPrefix(unit, "a") || strings.HasPrefix(unit, "y"): // año, anos, a, year, years, y
+				return now.AddDate(-n, 0, 0).UnixMilli()
 			}
 		}
 	}
 
 	for _, layout := range []string{"02/01/2006", "2006-01-02", "02-01-2006", "2 Jan 2006", "02/01/06"} {
 		if t, err := time.Parse(layout, dateStr); err == nil {
+			if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+				t = t.Add(12 * time.Hour)
+			}
 			return t.UnixMilli()
 		}
 	}

@@ -233,6 +233,9 @@ func (h *MangaDexHandler) GetChapterList(ctx context.Context, mangaURL string) (
 
 		var dateUpload int64
 		if t, err := time.Parse(time.RFC3339, d.Attributes.PublishAt); err == nil {
+			if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+				t = t.Add(12 * time.Hour)
+			}
 			dateUpload = t.UnixMilli()
 		}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -285,12 +286,12 @@ func (h *SubmanhwaHandler) GetChapterList(ctx context.Context, mangaURL string) 
 		fullURL = h.baseURL + "/" + strings.TrimLeft(mangaURL, "/")
 	}
 
-	html, err := FetchHTML(ctx, fullURL, h.baseURL+"/")
+	htmlContent, err := FetchHTML(ctx, fullURL, h.baseURL+"/")
 	if err != nil {
 		return nil, fmt.Errorf("fetching Submanhwa manga details: %w", err)
 	}
 
-	doc, err := goquery.NewDocumentFromReader(strings.NewReader(html))
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(htmlContent))
 	if err != nil {
 		return nil, fmt.Errorf("parsing HTML: %w", err)
 	}
@@ -298,7 +299,7 @@ func (h *SubmanhwaHandler) GetChapterList(ctx context.Context, mangaURL string) 
 	chaptersDoc := doc
 	// Try fetching full chapter list via AJAX endpoint if available
 	reSerieID := regexp.MustCompile(`lista-capitulos/serie/(\d+)`)
-	if mSerie := reSerieID.FindStringSubmatch(html); len(mSerie) >= 2 {
+	if mSerie := reSerieID.FindStringSubmatch(htmlContent); len(mSerie) >= 2 {
 		ajaxURL := fmt.Sprintf("%s/lista-capitulos/serie/%s?orden=desc&offset=0&limit=5000", h.baseURL, mSerie[1])
 		req, errReq := http.NewRequestWithContext(ctx, http.MethodGet, ajaxURL, nil)
 		if errReq == nil {
@@ -312,7 +313,8 @@ func (h *SubmanhwaHandler) GetChapterList(ctx context.Context, mangaURL string) 
 					HTML string `json:"html"`
 				}
 				if errDec := json.NewDecoder(resp.Body).Decode(&ajaxRes); errDec == nil && ajaxRes.HTML != "" {
-					if d, errParse := goquery.NewDocumentFromReader(strings.NewReader(ajaxRes.HTML)); errParse == nil {
+					rawHTML := html.UnescapeString(ajaxRes.HTML)
+					if d, errParse := goquery.NewDocumentFromReader(strings.NewReader(rawHTML)); errParse == nil {
 						chaptersDoc = d
 					}
 				}
