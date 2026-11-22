@@ -81,7 +81,48 @@ func (h *MadaraHandler) SearchManga(ctx context.Context, query string, page int)
 	if page > 1 {
 		targetURL = fmt.Sprintf("%s/page/%d/?s=%s&post_type=wp-manga", h.baseURL, page, url.QueryEscape(query))
 	}
-	return h.fetchMangaList(ctx, targetURL)
+	items, hasNext, err := h.fetchMangaList(ctx, targetURL)
+	if err != nil {
+		return nil, false, err
+	}
+
+	cleanQuery := strings.TrimSpace(query)
+	if cleanQuery != "" {
+		// Auxiliary search by alternative names via admin-ajax.php (matching Keiyoushi #21232)
+		ajaxURL := fmt.Sprintf("%s/wp-admin/admin-ajax.php", h.baseURL)
+		formData := url.Values{
+			"action":                               {"madara_load_more"},
+			"page":                                 {strconv.Itoa(page - 1)},
+			"template":                             {"madara-core/content/content-archive"},
+			"vars[paged]":                          {strconv.Itoa(page)},
+			"vars[post_type]":                      {"wp-manga"},
+			"vars[posts_per_page]":                 {"12"},
+			"vars[post_status]":                    {"publish"},
+			"vars[meta_query][alternative][key]":     {"_wp_manga_alternative"},
+			"vars[meta_query][alternative][value]":   {cleanQuery},
+			"vars[meta_query][alternative][compare]": {"LIKE"},
+		}
+
+		if ajaxHTML, errPost := FetchHTMLPost(ctx, ajaxURL, h.baseURL+"/", "application/x-www-form-urlencoded", strings.NewReader(formData.Encode())); errPost == nil && len(ajaxHTML) > 0 {
+			if doc, errDoc := goquery.NewDocumentFromReader(strings.NewReader(ajaxHTML)); errDoc == nil {
+				altItems := h.parseMangaItems(doc)
+				if len(altItems) > 0 {
+					seen := make(map[string]bool, len(items)+len(altItems))
+					for _, it := range items {
+						seen[it.URL] = true
+					}
+					for _, alt := range altItems {
+						if !seen[alt.URL] {
+							seen[alt.URL] = true
+							items = append(items, alt)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return items, hasNext, nil
 }
 
 func (h *MadaraHandler) fetchMangaList(ctx context.Context, targetURL string) ([]MangaItem, bool, error) {
@@ -95,6 +136,12 @@ func (h *MadaraHandler) fetchMangaList(ctx context.Context, targetURL string) ([
 		return nil, false, err
 	}
 
+	items := h.parseMangaItems(doc)
+	hasNext := doc.Find("div.nav-previous, a.next, .pagination .next, a.page-numbers.next, a.r, a.nextpostslink, .wp-pagenavi .nextpostslink, a[rel='next']").Length() > 0
+	return items, hasNext, nil
+}
+
+func (h *MadaraHandler) parseMangaItems(doc *goquery.Document) []MangaItem {
 	var items []MangaItem
 	selectors := []string{
 		"div.page-item-detail.manga",
@@ -189,8 +236,7 @@ func (h *MadaraHandler) fetchMangaList(ctx context.Context, targetURL string) ([
 		})
 	}
 
-	hasNext := doc.Find("div.nav-previous, a.next, .pagination .next, a.page-numbers.next, a.r, a.nextpostslink, .wp-pagenavi .nextpostslink, a[rel='next']").Length() > 0
-	return items, hasNext, nil
+	return items
 }
 
 

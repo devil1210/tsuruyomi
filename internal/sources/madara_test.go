@@ -126,3 +126,72 @@ func TestLeerManhwasChapterParsing(t *testing.T) {
 		t.Errorf("ch36 DateUpload was not assigned current time: %v", ch36.DateUpload)
 	}
 }
+
+func TestMadaraAlternativeNamesSearch(t *testing.T) {
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/":
+			// Standard WordPress search
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte(`
+				<html>
+				<body>
+					<div class="page-item-detail manga">
+						<div class="post-title">
+							<a href="/manga/solo-leveling/">Solo Leveling</a>
+						</div>
+						<div class="item-thumb">
+							<img src="/covers/solo.jpg" alt="Solo Leveling" />
+						</div>
+					</div>
+				</body>
+				</html>
+			`))
+		case r.URL.Path == "/wp-admin/admin-ajax.php":
+			// Auxiliary search by alternative name
+			r.ParseForm()
+			if r.FormValue("action") == "madara_load_more" && r.FormValue("vars[meta_query][alternative][value]") != "" {
+				w.Header().Set("Content-Type", "text/html")
+				w.Write([]byte(`
+					<div class="page-item-detail manga">
+						<div class="post-title">
+							<a href="/manga/only-i-level-up/">Only I Level Up (Alt Title)</a>
+						</div>
+						<div class="item-thumb">
+							<img src="/covers/alt.jpg" alt="Only I Level Up" />
+						</div>
+					</div>
+					<!-- Also test deduplication by repeating the first one -->
+					<div class="page-item-detail manga">
+						<div class="post-title">
+							<a href="/manga/solo-leveling/">Solo Leveling</a>
+						</div>
+					</div>
+				`))
+				return
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockServer.Close()
+
+	handler := NewMadaraHandlerWithPath("TestMadara", mockServer.URL, "manga")
+	results, hasNext, err := handler.SearchManga(context.Background(), "level up", 1)
+	if err != nil {
+		t.Fatalf("SearchManga failed: %v", err)
+	}
+	if hasNext {
+		t.Errorf("expected hasNext=false")
+	}
+	if len(results) != 2 {
+		t.Fatalf("expected 2 unique results (1 standard + 1 alt), got %d: %+v", len(results), results)
+	}
+	if results[0].Title != "Solo Leveling" || results[0].URL != "/manga/solo-leveling/" {
+		t.Errorf("unexpected first result: %+v", results[0])
+	}
+	if results[1].Title != "Only I Level Up (Alt Title)" || results[1].URL != "/manga/only-i-level-up/" {
+		t.Errorf("unexpected second result: %+v", results[1])
+	}
+}
