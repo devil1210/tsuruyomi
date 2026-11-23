@@ -159,7 +159,32 @@ func (h *LectorXDHandler) SearchManga(ctx context.Context, query string, page in
 	return items, false, nil
 }
 
-// GetChapterList retrieves all chapters by extracting the embedded chaptersList JSON array.
+// unwrapAstro recursively unwraps Astro Island typed props [type, value] into clean Go maps and slices.
+func unwrapAstro(v any) any {
+	switch val := v.(type) {
+	case []any:
+		if len(val) == 2 {
+			if _, ok := val[0].(float64); ok {
+				return unwrapAstro(val[1])
+			}
+		}
+		res := make([]any, len(val))
+		for i, item := range val {
+			res[i] = unwrapAstro(item)
+		}
+		return res
+	case map[string]any:
+		res := make(map[string]any, len(val))
+		for k, item := range val {
+			res[k] = unwrapAstro(item)
+		}
+		return res
+	default:
+		return v
+	}
+}
+
+// GetChapterList retrieves all chapters by extracting Astro Island props or falling back to chaptersList JSON array.
 func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) ([]ChapterItem, error) {
 	targetURL := mangaURL
 	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
@@ -171,7 +196,97 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 		return nil, err
 	}
 
-	// Extract slug, type, and chaptersList
+	// 1. Primary: Extract directly from Astro Island props (used by modern Astro-based LectorXD)
+	doc, errDoc := goquery.NewDocumentFromReader(strings.NewReader(htmlContent))
+	if errDoc == nil {
+		var astroChapters []ChapterItem
+		doc.Find("astro-island").Each(func(i int, s *goquery.Selection) {
+			if len(astroChapters) > 0 {
+				return
+			}
+			propsAttr, exists := s.Attr("props")
+			if !exists || !strings.Contains(propsAttr, "chapters") {
+				return
+			}
+			rawProps := html.UnescapeString(propsAttr)
+			var rawData any
+			if errUnmarshal := json.Unmarshal([]byte(rawProps), &rawData); errUnmarshal != nil {
+				return
+			}
+			unwrapped, ok := unwrapAstro(rawData).(map[string]any)
+			if !ok {
+				return
+			}
+			chListRaw, ok := unwrapped["chapters"].([]any)
+			if !ok || len(chListRaw) == 0 {
+				return
+			}
+
+			mType, _ := unwrapped["mangaType"].(string)
+			if mType == "" {
+				mType = "manga"
+			}
+			mSlug, _ := unwrapped["mangaSlug"].(string)
+			if mSlug == "" {
+				parts := strings.Split(strings.Trim(mangaURL, "/"), "/")
+				mSlug = parts[len(parts)-1]
+			}
+
+			total := len(chListRaw)
+			for idx, item := range chListRaw {
+				chMap, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				chVal := strings.TrimSpace(fmt.Sprintf("%v", chMap["chapter"]))
+				if chVal == "" || chVal == "<nil>" {
+					continue
+				}
+				chNum, _ := strconv.ParseFloat(chVal, 32)
+				var groupSuffix string
+				if gID, ok := chMap["groupId"]; ok && gID != nil {
+					groupSuffix = fmt.Sprintf("?g=%v", gID)
+				}
+				chURL := fmt.Sprintf("/%s/%s/leer/%s%s", mType, mSlug, chVal, groupSuffix)
+				chName := fmt.Sprintf("Capítulo %s", chVal)
+
+				var dateUpload int64
+				if pubAt, ok := chMap["publishAt"].(string); ok && pubAt != "" {
+					if t, err := time.Parse(time.RFC3339, pubAt); err == nil {
+						if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+							t = t.Add(12 * time.Hour)
+						}
+						dateUpload = t.UnixMilli()
+					}
+				}
+				if dateUpload == 0 {
+					if createAt, ok := chMap["createdAt"].(string); ok && createAt != "" {
+						if t, err := time.Parse(time.RFC3339, createAt); err == nil {
+							if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+								t = t.Add(12 * time.Hour)
+							}
+							dateUpload = t.UnixMilli()
+						}
+					}
+				}
+
+				astroChapters = append(astroChapters, ChapterItem{
+					Name:          chName,
+					URL:           chURL,
+					RealURL:       h.baseURL + chURL,
+					ChapterNumber: float32(chNum),
+					DateUpload:    dateUpload,
+					SourceOrder:   total - idx,
+				})
+			}
+		})
+
+		if len(astroChapters) > 0 {
+			return astroChapters, nil
+		}
+	}
+
+	// 2. Fallback: Extract slug, type, and chaptersList from script tags
 	reSlug := regexp.MustCompile(`const\s+(?:mangaSlug|slug)\s*=\s*"([^"]+)"`)
 	reType := regexp.MustCompile(`(?:const\s+mangaType\s*=\s*"([^"]+)"|"type"\s*:\s*"([^"]+)")`)
 	reList := regexp.MustCompile(`const\s+chaptersList\s*=\s*(\[.*?\]);`)
@@ -180,7 +295,6 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 	mTypeMatch := reType.FindStringSubmatch(htmlContent)
 	mListMatch := reList.FindStringSubmatch(htmlContent)
 
-	// Pre-extract chapter upload dates from Astro Island props or DOM elements
 	chapterDates := make(map[string]int64)
 
 	reAstroProps := regexp.MustCompile(`<astro-island[^>]+props=['"]([^'"]*chapters[^'"]*)['"]`)

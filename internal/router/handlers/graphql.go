@@ -593,9 +593,9 @@ func buildServerSettingsMap(ctx context.Context, cfg *config.Config) map[string]
 		"extensionRepos":                  extRepos,
 		"browseLanguages":                 browseLangs,
 		"maxSourcesInParallel":            getInt("maxSourcesInParallel", 6),
-		"excludeUnreadChapters":           getBool("excludeUnreadChapters", true),
-		"excludeNotStarted":               getBool("excludeNotStarted", true),
-		"excludeCompleted":                getBool("excludeCompleted", true),
+		"excludeUnreadChapters":           getBool("excludeUnreadChapters", false),
+		"excludeNotStarted":               getBool("excludeNotStarted", false),
+		"excludeCompleted":                getBool("excludeCompleted", false),
 		"globalUpdateInterval":            getFloat("globalUpdateInterval", 12.0),
 		"globalUpdateTime":                getStr("globalUpdateTime", "04:00"),
 		"updateMangas":                    getBool("updateMangas", false),
@@ -5018,7 +5018,7 @@ func HandleGraphQL(c *fiber.Ctx) error {
 			}
 		}
 
-		now := time.Now().UnixMilli()
+		now := time.Now().Unix()
 		if database.DB != nil && mangaID > 0 && inLibSet {
 			_, _ = database.DB.Exec(c.Context(), `
 				INSERT INTO suwayomi.mangauser (manga, user_id, in_library, in_library_at)
@@ -5097,7 +5097,7 @@ func HandleGraphQL(c *fiber.Ctx) error {
 			}
 		}
 
-		now := time.Now().UnixMilli()
+		now := time.Now().Unix()
 		mangasNodes := []map[string]interface{}{}
 		if database.DB != nil && len(mangaIDs) > 0 && inLibSet {
 			for _, mID := range mangaIDs {

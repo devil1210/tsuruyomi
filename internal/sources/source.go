@@ -674,7 +674,10 @@ func FetchAndSaveMangaChapters(ctx context.Context, sourceID int64, mangaID int6
 							WHEN suwayomi.chapter.date_upload > 0 THEN suwayomi.chapter.date_upload 
 							ELSE EXCLUDED.date_upload 
 						END,
-						fetched_at = EXCLUDED.fetched_at,
+						fetched_at = CASE 
+							WHEN suwayomi.chapter.fetched_at > 0 THEN suwayomi.chapter.fetched_at 
+							ELSE EXCLUDED.fetched_at 
+						END,
 						real_url = EXCLUDED.real_url
 					RETURNING id
 				`, ch.URL, chName, chDate, ch.ChapterNumber, ch.Scanlator, ch.SourceOrder, mangaID, nowSec, realURL).Scan(&chapterID)

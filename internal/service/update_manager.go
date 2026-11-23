@@ -207,10 +207,10 @@ func (um *UpdateManager) StartUpdate() {
 			settings = make(map[string]string)
 		}
 
-		excludeUnread := parseBoolSetting(settings["excludeUnreadChapters"], true)
-		excludeNotStarted := parseBoolSetting(settings["excludeNotStarted"], true)
-		excludeCompleted := parseBoolSetting(settings["excludeCompleted"], true)
-		excludeEntryWithUnread := parseBoolSetting(settings["excludeEntryWithUnreadChapters"], true)
+		excludeUnread := parseBoolSetting(settings["excludeUnreadChapters"], false)
+		excludeNotStarted := parseBoolSetting(settings["excludeNotStarted"], false)
+		excludeCompleted := parseBoolSetting(settings["excludeCompleted"], false)
+		excludeEntryWithUnread := parseBoolSetting(settings["excludeEntryWithUnreadChapters"], false)
 		updateMangas := parseBoolSetting(settings["updateMangas"], false)
 		autoDownload := parseBoolSetting(settings["autoDownloadNewChapters"], false)
 		autoDownloadLimit := parseIntSetting(settings["autoDownloadNewChaptersLimit"], 1)

@@ -132,7 +132,7 @@ func GetRecentChapters(ctx context.Context, pageNum int) (*models.PaginatedList[
 		FROM suwayomi.chapter c
 		INNER JOIN suwayomi.manga m ON c.manga = m.id
 		LEFT JOIN suwayomi.mangauser mu ON m.id = mu.manga
-		WHERE COALESCE(mu.in_library, false) = true AND c.fetched_at > COALESCE(mu.in_library_at, 0)
+		WHERE COALESCE(mu.in_library, false) = true AND c.fetched_at > (CASE WHEN COALESCE(mu.in_library_at, 0) > 10000000000 THEN mu.in_library_at / 1000 ELSE COALESCE(mu.in_library_at, 0) END)
 	`
 	var totalCount int64
 	err := DB.QueryRow(ctx, countQuery).Scan(&totalCount)
@@ -162,7 +162,7 @@ func GetRecentChapters(ctx context.Context, pageNum int) (*models.PaginatedList[
 		LEFT JOIN suwayomi.chapteruser cu ON c.id = cu.chapter
 		INNER JOIN suwayomi.manga m ON c.manga = m.id
 		LEFT JOIN suwayomi.mangauser mu ON m.id = mu.manga
-		WHERE COALESCE(mu.in_library, false) = true AND c.fetched_at > COALESCE(mu.in_library_at, 0)
+		WHERE COALESCE(mu.in_library, false) = true AND c.fetched_at > (CASE WHEN COALESCE(mu.in_library_at, 0) > 10000000000 THEN mu.in_library_at / 1000 ELSE COALESCE(mu.in_library_at, 0) END)
 		ORDER BY c.fetched_at DESC
 		LIMIT $1 OFFSET $2
 	`

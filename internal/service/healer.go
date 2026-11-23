@@ -152,21 +152,8 @@ func Heal(ctx context.Context) (*HealReport, error) {
 	}
 	report.NativeMangasResynced = nativeResynced
 
-	// 2. Auto-heal any remaining date_upload <= 0 across ALL sources in the database
+	// 2. Auto-heal empty chapter names
 	if database.DB != nil {
-		resDates, errDates := database.DB.Exec(ctx, `
-			UPDATE suwayomi.chapter 
-			SET date_upload = CASE 
-				WHEN fetched_at > 0 THEN fetched_at * 1000 
-				ELSE EXTRACT(EPOCH FROM NOW())::bigint * 1000 
-			END 
-			WHERE date_upload <= 0;
-		`)
-		if errDates == nil {
-			report.DatesRepaired = resDates.RowsAffected()
-		}
-
-		// 3. Auto-heal empty chapter names
 		resNames, errNames := database.DB.Exec(ctx, `
 			UPDATE suwayomi.chapter 
 			SET name = CASE 
