@@ -306,11 +306,15 @@ func Setup(cfg *config.Config) *fiber.App {
 	api.Delete("/manga/:mangaId/chapter/:chapterIndex", handlers.DeleteChapter)
 	api.Patch("/manga/:mangaId/chapter/:chapterIndex/meta", handlers.ModifyChapterMeta)
 	api.Get("/manga/:mangaId/chapter/:chapterIndex/page/:index", handlers.GetPageImage)
+	api.Delete("/manga/:mangaId/chapter/:chapterIndex/cache", handlers.PurgeChapterCache)
+	api.Post("/manga/:mangaId/chapter/:chapterIndex/cache/purge", handlers.PurgeChapterCache)
 
 	// Chapter (cross-manga) Routes
 	api.Post("/chapter/batch", handlers.ChapterBatchGlobal)
 	api.Head("/chapter/:chapterId/download", handlers.DownloadChapterMetadata)
 	api.Get("/chapter/:chapterId/download", handlers.DownloadChapter)
+	api.Delete("/chapter/:chapterId/cache", handlers.PurgeChapterCacheByID)
+	api.Post("/chapter/:chapterId/cache/purge", handlers.PurgeChapterCacheByID)
 
 	// Category Routes
 	api.Get("/category", handlers.ListCategories)

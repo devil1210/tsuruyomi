@@ -944,11 +944,22 @@ func GetPageImage(c *fiber.Ctx) error {
 	cacheDir := filepath.Join(cfg.Data.RootDir, "cache", "pages", fmt.Sprintf("%d", mangaId), chapterKey)
 	cachePath := filepath.Join(cacheDir, fmt.Sprintf("%d.img", index))
 
-	// 1. Check local page disk cache (instant read)
-	if cachedData, err := os.ReadFile(cachePath); err == nil && len(cachedData) > 0 {
-		c.Set(fiber.HeaderContentType, util.DetectImageType(cachedData))
-		c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
-		return c.Send(cachedData)
+	forceReload := c.Query("reload") == "true" || c.Query("refresh") == "true" || c.Query("force") == "true"
+
+	// 1. Check local page disk cache (instant read) - skip if forceReload is requested
+	if !forceReload {
+		if cachedData, err := os.ReadFile(cachePath); err == nil && len(cachedData) > 0 {
+			imgType := util.DetectImageType(cachedData)
+			// Guard against cached HTML error pages or 0-byte corrupt files
+			head := strings.TrimSpace(string(cachedData[:min(len(cachedData), 50)]))
+			if !strings.HasPrefix(strings.ToLower(head), "<!doctype") && !strings.HasPrefix(strings.ToLower(head), "<html") {
+				c.Set(fiber.HeaderContentType, imgType)
+				c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
+				return c.Send(cachedData)
+			}
+			// If cached file was an HTML error page, remove it
+			_ = os.Remove(cachePath)
+		}
 	}
 
 	// 2. Check if the page is available in downloaded chapter storage (CBZ / folder)
@@ -1021,8 +1032,11 @@ func GetPageImage(c *fiber.Ctx) error {
 		if cfg != nil && cfg.FlareSolverr.Enabled && util.HasSession(util.ExtractDomain(imageURL)) {
 			fsData, mimeType, fsErr := util.DownloadWithFlareSolverrAndReferer(ctx, cfg, imageURL, ref)
 			if fsErr == nil && len(fsData) > 0 {
-				_ = os.MkdirAll(cacheDir, 0755)
-				_ = os.WriteFile(cachePath, fsData, 0644)
+				head := strings.TrimSpace(string(fsData[:min(len(fsData), 50)]))
+				if !strings.HasPrefix(strings.ToLower(head), "<!doctype") && !strings.HasPrefix(strings.ToLower(head), "<html") {
+					_ = os.MkdirAll(cacheDir, 0755)
+					_ = os.WriteFile(cachePath, fsData, 0644)
+				}
 				c.Set(fiber.HeaderContentType, mimeType)
 				c.Set(fiber.HeaderCacheControl, "public, max-age=31536000, immutable")
 				return c.Send(fsData)
@@ -1043,8 +1057,11 @@ func GetPageImage(c *fiber.Ctx) error {
 				if resp.StatusCode == http.StatusOK {
 					respBody, err := io.ReadAll(resp.Body)
 					if err == nil && len(respBody) > 0 {
-						_ = os.MkdirAll(cacheDir, 0755)
-						_ = os.WriteFile(cachePath, respBody, 0644)
+						head := strings.TrimSpace(string(respBody[:min(len(respBody), 50)]))
+						if !strings.HasPrefix(strings.ToLower(head), "<!doctype") && !strings.HasPrefix(strings.ToLower(head), "<html") {
+							_ = os.MkdirAll(cacheDir, 0755)
+							_ = os.WriteFile(cachePath, respBody, 0644)
+						}
 
 						contentType := resp.Header.Get("Content-Type")
 						if contentType == "" {
@@ -1334,4 +1351,95 @@ func DownloadChapterMetadata(c *fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, "application/vnd.comicbook+zip")
 	c.Set(fiber.HeaderAcceptRanges, "bytes")
 	return c.Send(nil)
+}
+
+// PurgeChapterCache purges cached page image files for a given manga and chapter index.
+func PurgeChapterCache(c *fiber.Ctx) error {
+	mangaId, err := strconv.Atoi(c.Params("mangaId"))
+	if err != nil {
+		return apperrors.InvalidInput("INVALID_MANGA_ID", "Invalid manga ID", err)
+	}
+	chapterIndex, err := strconv.Atoi(c.Params("chapterIndex"))
+	if err != nil {
+		return apperrors.InvalidInput("INVALID_CHAPTER_INDEX", "Invalid chapter index", err)
+	}
+
+	cfg := c.Locals("config").(*config.Config)
+	ctx := c.Context()
+	chapter, _ := database.GetChapterByMangaAndIndex(ctx, mangaId, chapterIndex)
+
+	keys := []string{fmt.Sprintf("idx_%d", chapterIndex)}
+	var chapterID int64
+	if chapter != nil {
+		chapterID = int64(chapter.ID)
+		keys = append(keys, fmt.Sprintf("ch_%d", chapter.ID))
+	}
+
+	deletedFiles := 0
+	for _, key := range keys {
+		cacheDir := filepath.Join(cfg.Data.RootDir, "cache", "pages", fmt.Sprintf("%d", mangaId), key)
+		if entries, err := os.ReadDir(cacheDir); err == nil {
+			deletedFiles += len(entries)
+		}
+		_ = os.RemoveAll(cacheDir)
+	}
+
+	// Purge cached page URLs from database if force=true
+	if (c.Query("force") == "true" || c.Query("refresh") == "true") && chapterID > 0 && database.DB != nil {
+		_, _ = database.DB.Exec(ctx, "DELETE FROM suwayomi.page WHERE chapter = $1", chapterID)
+	}
+
+	return c.JSON(fiber.Map{
+		"success":       true,
+		"deleted_files": deletedFiles,
+		"manga_id":      mangaId,
+		"chapter_index": chapterIndex,
+		"chapter_id":    chapterID,
+		"message":       "Chapter page cache purged successfully",
+	})
+}
+
+// PurgeChapterCacheByID purges cached page images using the chapter ID.
+func PurgeChapterCacheByID(c *fiber.Ctx) error {
+	chapterId, err := strconv.ParseInt(c.Params("chapterId"), 10, 64)
+	if err != nil {
+		return apperrors.InvalidInput("INVALID_CHAPTER_ID", "Invalid chapter ID", err)
+	}
+
+	cfg := c.Locals("config").(*config.Config)
+	ctx := c.Context()
+
+	var mangaId int64
+	var chapterIndex float32
+	if database.DB != nil {
+		_ = database.DB.QueryRow(ctx, "SELECT manga, chapter_number FROM suwayomi.chapter WHERE id = $1", chapterId).Scan(&mangaId, &chapterIndex)
+	}
+
+	deletedFiles := 0
+	if mangaId > 0 {
+		keys := []string{
+			fmt.Sprintf("ch_%d", chapterId),
+			fmt.Sprintf("idx_%d", int(chapterIndex)),
+		}
+		for _, key := range keys {
+			cacheDir := filepath.Join(cfg.Data.RootDir, "cache", "pages", fmt.Sprintf("%d", mangaId), key)
+			if entries, err := os.ReadDir(cacheDir); err == nil {
+				deletedFiles += len(entries)
+			}
+			_ = os.RemoveAll(cacheDir)
+		}
+	}
+
+	// Purge cached page URLs from database if force=true
+	if (c.Query("force") == "true" || c.Query("refresh") == "true") && database.DB != nil {
+		_, _ = database.DB.Exec(ctx, "DELETE FROM suwayomi.page WHERE chapter = $1", chapterId)
+	}
+
+	return c.JSON(fiber.Map{
+		"success":       true,
+		"deleted_files": deletedFiles,
+		"manga_id":      mangaId,
+		"chapter_id":    chapterId,
+		"message":       "Chapter page cache purged successfully",
+	})
 }

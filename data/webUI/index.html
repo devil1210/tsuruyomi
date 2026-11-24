@@ -156,6 +156,31 @@
       });
     </script>
 
+    <style id="tsuruyomi-high-refresh-rate">
+      /* Tsuruyomi: Zero-Overhead Hardware Compositor Acceleration for 90Hz / 120Hz Displays (TCL NXTPAPER, Tablets, OLED) */
+      html, body {
+        -webkit-overflow-scrolling: touch !important;
+        scroll-behavior: auto !important;
+        overscroll-behavior-y: none;
+      }
+      [data-tsuruyomi-webtoon-scroller="true"],
+      div[style*="overflow-y: auto"],
+      div[style*="overflow-y: scroll"],
+      div[style*="overflow: auto"] {
+        will-change: transform, scroll-position !important;
+        transform: translateZ(0) !important;
+        -webkit-transform: translateZ(0) !important;
+        contain: paint layout !important;
+        backface-visibility: hidden !important;
+        -webkit-backface-visibility: hidden !important;
+      }
+      /* content-visibility: auto skips layout/paint of off-screen pages, letting the compositor deliver native 90fps without CPU heat */
+      div:has(> img[src*="/api/v1/manga/"]),
+      div:has(> img[src*="/api/"]) {
+        content-visibility: auto;
+        contain-intrinsic-size: 800px;
+      }
+    </style>
   </head>
     <body>
         <noscript>You need to enable JavaScript to run this app.</noscript>
