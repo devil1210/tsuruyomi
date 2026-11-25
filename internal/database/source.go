@@ -388,6 +388,17 @@ var NativeExtensionsSeed = []NativeExtensionSeed{
 			{ID: 4078570629457850125, Name: "LectorXD", DisplayName: "LectorXD (ES)", Lang: "es"},
 		},
 	},
+	{
+		ID:             33,
+		PkgName:        "eu.kanade.tachiyomi.extension.es.omniscientscan",
+		Name:           "Omniscient Scan",
+		Lang:           "es",
+		IconURL:        "/api/v1/extension/icon/eu.kanade.tachiyomi.extension.es.omniscientscan",
+		ContentWarning: 0,
+		Sources: []NativeSourceSeed{
+			{ID: 8770470826842748123, Name: "Omniscient Scan", DisplayName: "Omniscient Scan (ES)", Lang: "es"},
+		},
+	},
 }
 
 // KnownSourceInfo contains metadata for a known source ID.

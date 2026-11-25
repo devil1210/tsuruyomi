@@ -786,6 +786,7 @@ var knownSourceNames = map[int64]string{
 	698913079501532785:  "RavenManga",
 	4078570629457850125: "LectorXD",
 	1326771034671033762: "Manhwas.net",
+	8770470826842748123: "Omniscient Scan",
 }
 
 // GetSourceName returns a human-friendly name for a source ID.
@@ -883,6 +884,12 @@ func GetMangaURL(sourceID int64, mangaURL string) string {
 			return "https://manhwa-es.com" + cleanURL
 		}
 		return "https://manhwa-es.com/" + cleanURL
+
+	case 8770470826842748123: // Omniscient Scan
+		if strings.HasPrefix(cleanURL, "/") {
+			return "https://omniscan.site" + cleanURL
+		}
+		return "https://omniscan.site/" + cleanURL
 
 
 	default:

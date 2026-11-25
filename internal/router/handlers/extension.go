@@ -143,6 +143,8 @@ func getFallbackIconURL(pkgName string) string {
 		return "https://manhwa-es.com/favicon.ico"
 	case "eu.kanade.tachiyomi.extension.es.lectorxd":
 		return "https://lectorxd.com/favicon.ico"
+	case "eu.kanade.tachiyomi.extension.es.omniscientscan":
+		return "https://cdn.jsdelivr.net/gh/keiyoushi/extensions-source@main/src/es/omniscientscan/res/mipmap-xhdpi/ic_launcher.png"
 	case "eu.kanade.tachiyomi.extension.es.jobsibe":
 		return "https://jobsibe.com/wp-content/uploads/2024/02/favicon.png"
 	case "eu.kanade.tachiyomi.extension.es.zevep":
