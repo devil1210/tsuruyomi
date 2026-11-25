@@ -162,9 +162,19 @@ func saveThumbnailToDisk(cfg *config.Config, mangaId int, data []byte) {
 		ext = ".png"
 	}
 	targetFile := filepath.Join(thumbnailDir, fmt.Sprintf("%d%s", mangaId, ext))
-	_ = os.WriteFile(targetFile, data, 0644)
-	if ext != ".jpg" {
-		_ = os.Remove(filepath.Join(thumbnailDir, fmt.Sprintf("%d.jpg", mangaId)))
+	tmpFile := targetFile + ".tmp"
+	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
+		_ = os.Remove(tmpFile)
+		return
+	}
+	if err := os.Rename(tmpFile, targetFile); err != nil {
+		_ = os.Remove(tmpFile)
+		return
+	}
+	for _, oldExt := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+		if oldExt != ext {
+			_ = os.Remove(filepath.Join(thumbnailDir, fmt.Sprintf("%d%s", mangaId, oldExt)))
+		}
 	}
 	if database.DB != nil && mangaId > 0 {
 		_, _ = database.DB.Exec(context.Background(), "UPDATE suwayomi.manga SET thumbnail_url_last_fetched = $1 WHERE id = $2", time.Now().Unix(), mangaId)

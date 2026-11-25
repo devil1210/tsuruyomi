@@ -68,7 +68,7 @@ func TestAuthMiddlewareIntegration(t *testing.T) {
 		t.Errorf("Expected /favicon.svg to not be blocked by 401")
 	}
 
-	// 4. Login page /login.html should return 200 OK
+	// 4. Login page /login.html should return 200 OK and issue CSRF cookie + hidden input
 	reqLogin := httptest.NewRequest("GET", "/login.html", nil)
 	respLogin, err := app.Test(reqLogin)
 	if err != nil {
@@ -76,6 +76,18 @@ func TestAuthMiddlewareIntegration(t *testing.T) {
 	}
 	if respLogin.StatusCode != fiber.StatusOK {
 		t.Errorf("Expected 200 OK for /login.html, got %d", respLogin.StatusCode)
+	}
+	loginBodyBytes, _ := io.ReadAll(respLogin.Body)
+	loginBody := string(loginBodyBytes)
+	var csrfCookieVal string
+	for _, ck := range respLogin.Cookies() {
+		if ck.Name == "tsuruyomi_csrf" {
+			csrfCookieVal = ck.Value
+			break
+		}
+	}
+	if csrfCookieVal == "" || !strings.Contains(loginBody, `name="csrf-token"`) {
+		t.Errorf("Expected tsuruyomi_csrf cookie and hidden csrf-token input on /login.html")
 	}
 
 	// 5. Valid HTTP Basic Auth on /api/v1/meta should succeed
@@ -100,12 +112,28 @@ func TestAuthMiddlewareIntegration(t *testing.T) {
 		t.Errorf("Expected X-Frame-Options: SAMEORIGIN, got: %s", frameHeader)
 	}
 
-	// 7. Form POST Login with correct credentials sets cookie and redirects
+	// 7a. Form POST Login without CSRF token must be rejected with 403
+	formNoCSRF := url.Values{}
+	formNoCSRF.Set("user", cfg.Auth.Username)
+	formNoCSRF.Set("pass", cfg.Auth.Password)
+	reqNoCSRF := httptest.NewRequest("POST", "/login.html?redirect=/library", strings.NewReader(formNoCSRF.Encode()))
+	reqNoCSRF.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	respNoCSRF, err := app.Test(reqNoCSRF)
+	if err != nil {
+		t.Fatalf("Failed to execute POST login without CSRF: %v", err)
+	}
+	if respNoCSRF.StatusCode != fiber.StatusForbidden {
+		t.Errorf("Expected 403 Forbidden for POST login without CSRF, got %d", respNoCSRF.StatusCode)
+	}
+
+	// 7b. Form POST Login with correct credentials and CSRF token sets cookie and redirects
 	form := url.Values{}
 	form.Set("user", cfg.Auth.Username)
 	form.Set("pass", cfg.Auth.Password)
+	form.Set("csrf-token", csrfCookieVal)
 	reqPostLogin := httptest.NewRequest("POST", "/login.html?redirect=/library", strings.NewReader(form.Encode()))
 	reqPostLogin.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqPostLogin.Header.Set("Cookie", fmt.Sprintf("tsuruyomi_csrf=%s", csrfCookieVal))
 	respPostLogin, err := app.Test(reqPostLogin)
 	if err != nil {
 		t.Fatalf("Failed to execute POST login: %v", err)

@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -26,6 +28,16 @@ import (
 	"tsuruyomi/internal/util"
 )
 
+const csrfCookieName = "tsuruyomi_csrf"
+
+func generateCSRFToken() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
 // GetLogin serves the login HTML page.
 func GetLogin(c *fiber.Ctx) error {
 	hasError := c.Query("error") == "1"
@@ -34,6 +46,17 @@ func GetLogin(c *fiber.Ctx) error {
 }
 
 func renderLoginForm(c *fiber.Ctx, redirect string, hasError bool) error {
+	csrfToken := generateCSRFToken()
+	c.Cookie(&fiber.Cookie{
+		Name:     csrfCookieName,
+		Value:    csrfToken,
+		Path:     "/",
+		MaxAge:   3600,
+		HTTPOnly: true,
+		SameSite: "Strict",
+		Secure:   c.Protocol() == "https" || c.Get("X-Forwarded-Proto") == "https",
+	})
+
 	errorBanner := ""
 	if hasError {
 		errorBanner = `<div style="background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 20px; font-size: 14px; text-align: center;">Usuario o contraseña incorrectos.</div>`
@@ -83,11 +106,12 @@ func renderLoginForm(c *fiber.Ctx, redirect string, hasError bool) error {
 				<label for="pass">Contraseña</label>
 				<input type="password" id="pass" name="pass" required autocomplete="current-password">
 			</div>
+			<input type="hidden" name="csrf-token" value="%s">
 			<button type="submit">Iniciar Sesión</button>
 		</form>
 	</div>
 </body>
-</html>`, errorBanner, html.EscapeString(redirect))
+</html>`, errorBanner, html.EscapeString(redirect), html.EscapeString(csrfToken))
 
 	c.Set(fiber.HeaderContentType, fiber.MIMETextHTMLCharsetUTF8)
 	return c.Status(fiber.StatusOK).SendString(htmlPage)
@@ -95,6 +119,12 @@ func renderLoginForm(c *fiber.Ctx, redirect string, hasError bool) error {
 
 // PostLogin handles submission of the login form.
 func PostLogin(c *fiber.Ctx) error {
+	csrfCookie := c.Cookies(csrfCookieName)
+	csrfForm := c.FormValue("csrf-token")
+	if csrfCookie == "" || csrfForm == "" || subtle.ConstantTimeCompare([]byte(csrfCookie), []byte(csrfForm)) != 1 {
+		return c.Status(fiber.StatusForbidden).SendString("CSRF token mismatch")
+	}
+
 	user := c.FormValue("user")
 	pass := c.FormValue("pass")
 	redirect := c.Query("redirect", "/")

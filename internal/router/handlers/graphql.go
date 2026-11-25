@@ -863,6 +863,16 @@ func HandleGraphQL(c *fiber.Ctx) error {
 		}
 	} else {
 		contentType := c.Get(fiber.HeaderContentType)
+		if cfg != nil {
+			authMode := strings.ToLower(strings.TrimSpace(cfg.Auth.Mode))
+			if (authMode == "basic" || authMode == "basic_auth") && strings.Contains(contentType, "application/x-www-form-urlencoded") {
+				csrfCookie := c.Cookies("suwayomi-basic-csrf")
+				csrfForm := c.FormValue("csrf-token")
+				if csrfCookie == "" || csrfForm == "" || subtle.ConstantTimeCompare([]byte(csrfCookie), []byte(csrfForm)) != 1 {
+					return c.Status(fiber.StatusUnauthorized).SendString("CSRF mismatch")
+				}
+			}
+		}
 		if strings.Contains(contentType, "multipart/form-data") {
 			ops := c.FormValue("operations")
 			if ops != "" {
