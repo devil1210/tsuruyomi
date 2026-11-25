@@ -31,6 +31,11 @@ func TestParseSpanishOrEnglishDate(t *testing.T) {
 		{"November 3, 2026", "2026-11-03"},
 		{"17 Dec. 2025", "2025-12-17"},
 		{"17 Dec 2025", "2025-12-17"},
+		{"🕒 17 Dec. 2025", "2025-12-17"},
+		{"08/11/2026", "2026-11-08"},
+		{"08/11/26", "2026-11-08"},
+		{"08.11.2026", "2026-11-08"},
+		{"08.11.26", "2026-11-08"},
 	}
 
 	for _, tc := range tests {
@@ -51,7 +56,7 @@ func TestParseSpanishOrEnglishDate(t *testing.T) {
 	}
 
 	// Test relative dates
-	relTests := []string{"1mo", "2mo", "1y", "2d", "5h", "30m", "hace 2 días", "3 weeks ago", "hoy", "ayer"}
+	relTests := []string{"1mo", "2mo", "1y", "2d", "5h", "30m", "hace 2 días", "hace un día", "hace una semana", "hace un mes", "hace una hora", "3 weeks ago", "hoy", "ayer", "ahora", "recién"}
 	for _, rel := range relTests {
 		ts := ParseSpanishOrEnglishDate(rel)
 		if ts <= 0 {

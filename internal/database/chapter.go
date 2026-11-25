@@ -49,12 +49,17 @@ func GetChaptersByMangaID(ctx context.Context, mangaId int) ([]models.ChapterDat
 		if c.ChapterNumber <= 0 && c.Index > 0 {
 			c.ChapterNumber = float32(c.Index)
 		}
+		if c.FetchedAt > 0 && c.FetchedAt < 10000000000 {
+			c.FetchedAt *= 1000
+		}
 		if c.UploadDate <= 0 {
 			if c.FetchedAt > 0 {
-				c.UploadDate = c.FetchedAt * 1000
+				c.UploadDate = c.FetchedAt
 			} else {
 				c.UploadDate = time.Now().UnixMilli()
 			}
+		} else if c.UploadDate < 10000000000 {
+			c.UploadDate *= 1000
 		}
 		if strings.TrimSpace(c.Name) == "" {
 			if c.ChapterNumber > 0 {
@@ -107,6 +112,18 @@ func GetChapterByMangaAndIndex(ctx context.Context, mangaId int, chapterIndex in
 	c.MangaID = mangaId
 	if c.ChapterNumber <= 0 && c.Index > 0 {
 		c.ChapterNumber = float32(c.Index)
+	}
+	if c.FetchedAt > 0 && c.FetchedAt < 10000000000 {
+		c.FetchedAt *= 1000
+	}
+	if c.UploadDate <= 0 {
+		if c.FetchedAt > 0 {
+			c.UploadDate = c.FetchedAt
+		} else {
+			c.UploadDate = time.Now().UnixMilli()
+		}
+	} else if c.UploadDate < 10000000000 {
+		c.UploadDate *= 1000
 	}
 	c.Meta = map[string]string{}
 	return &c, nil
@@ -196,6 +213,18 @@ func GetRecentChapters(ctx context.Context, pageNum int) (*models.PaginatedList[
 		}
 
 		mc.Chapter.MangaID = mc.Manga.ID
+		if mc.Chapter.FetchedAt > 0 && mc.Chapter.FetchedAt < 10000000000 {
+			mc.Chapter.FetchedAt *= 1000
+		}
+		if mc.Chapter.UploadDate <= 0 {
+			if mc.Chapter.FetchedAt > 0 {
+				mc.Chapter.UploadDate = mc.Chapter.FetchedAt
+			} else {
+				mc.Chapter.UploadDate = time.Now().UnixMilli()
+			}
+		} else if mc.Chapter.UploadDate < 10000000000 {
+			mc.Chapter.UploadDate *= 1000
+		}
 		mc.Chapter.Meta = map[string]string{}
 		mc.Manga.SourceID = fmt.Sprintf("%d", sourceID)
 		mc.Manga.Status = models.MangaStatusFromInt(statusInt)

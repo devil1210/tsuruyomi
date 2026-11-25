@@ -251,23 +251,10 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 				chName := fmt.Sprintf("Capítulo %s", chVal)
 
 				var dateUpload int64
-				if pubAt, ok := chMap["publishAt"].(string); ok && pubAt != "" {
-					if t, err := time.Parse(time.RFC3339, pubAt); err == nil {
-						if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
-							t = t.Add(12 * time.Hour)
-						}
-						dateUpload = t.UnixMilli()
-					}
-				}
-				if dateUpload == 0 {
-					if createAt, ok := chMap["createdAt"].(string); ok && createAt != "" {
-						if t, err := time.Parse(time.RFC3339, createAt); err == nil {
-							if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
-								t = t.Add(12 * time.Hour)
-							}
-							dateUpload = t.UnixMilli()
-						}
-					}
+				if pubAt := parseLectorXDDate(chMap["publishAt"]); pubAt > 0 {
+					dateUpload = pubAt
+				} else if createAt := parseLectorXDDate(chMap["createdAt"]); createAt > 0 {
+					dateUpload = createAt
 				}
 
 				astroChapters = append(astroChapters, ChapterItem{
@@ -319,33 +306,36 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 					if err := json.Unmarshal(entry[1], &fields); err != nil {
 						continue
 					}
-					var chNum, pubAt, createAt string
+					var chRaw, pubRaw, createRaw any
 					if len(fields.Chapter) >= 2 {
-						_ = json.Unmarshal(fields.Chapter[1], &chNum)
+						_ = json.Unmarshal(fields.Chapter[1], &chRaw)
 					}
 					if len(fields.PublishAt) >= 2 {
-						_ = json.Unmarshal(fields.PublishAt[1], &pubAt)
+						_ = json.Unmarshal(fields.PublishAt[1], &pubRaw)
 					}
 					if len(fields.CreatedAt) >= 2 {
-						_ = json.Unmarshal(fields.CreatedAt[1], &createAt)
+						_ = json.Unmarshal(fields.CreatedAt[1], &createRaw)
+					}
+
+					chNum := ""
+					if chRaw != nil {
+						chNum = strings.TrimSpace(fmt.Sprintf("%v", chRaw))
+						if chNum == "<nil>" {
+							chNum = ""
+						}
 					}
 
 					var ts int64
-					if pubAt != "" {
-						if t, err := time.Parse(time.RFC3339, pubAt); err == nil {
-							if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
-								t = t.Add(12 * time.Hour)
-							}
-							ts = t.UnixMilli()
-						}
-					}
-					if ts == 0 && createAt != "" {
-						if t, err := time.Parse(time.RFC3339, createAt); err == nil {
-							ts = t.UnixMilli()
-						}
+					if pubTs := parseLectorXDDate(pubRaw); pubTs > 0 {
+						ts = pubTs
+					} else if createTs := parseLectorXDDate(createRaw); createTs > 0 {
+						ts = createTs
 					}
 					if chNum != "" && ts > 0 {
 						chapterDates[chNum] = ts
+						if numF, err := strconv.ParseFloat(chNum, 64); err == nil {
+							chapterDates[fmt.Sprintf("%g", numF)] = ts
+						}
 					}
 				}
 			}
@@ -415,6 +405,11 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 			}
 
 			dateUp := chapterDates[chStr]
+			if dateUp == 0 {
+				if numF, err := strconv.ParseFloat(chStr, 64); err == nil {
+					dateUp = chapterDates[fmt.Sprintf("%g", numF)]
+				}
+			}
 
 			fallbackChapters = append(fallbackChapters, ChapterItem{
 				Name:          name,
@@ -481,6 +476,11 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 
 		dateUp := chapterDates[entry.Chapter]
 		if dateUp == 0 {
+			if numF, err := strconv.ParseFloat(entry.Chapter, 64); err == nil {
+				dateUp = chapterDates[fmt.Sprintf("%g", numF)]
+			}
+		}
+		if dateUp == 0 {
 			cleanNum := strings.TrimLeft(entry.Chapter, "0")
 			for k, v := range chapterDates {
 				if strings.TrimLeft(k, "0") == cleanNum {
@@ -501,6 +501,75 @@ func (h *LectorXDHandler) GetChapterList(ctx context.Context, mangaURL string) (
 	}
 
 	return chapters, nil
+}
+
+func parseLectorXDDate(val any) int64 {
+	if val == nil {
+		return 0
+	}
+	switch v := val.(type) {
+	case int64:
+		if v > 0 {
+			if v < 10000000000 {
+				return v * 1000
+			}
+			return v
+		}
+	case int:
+		if v > 0 {
+			iv := int64(v)
+			if iv < 10000000000 {
+				return iv * 1000
+			}
+			return iv
+		}
+	case float64:
+		if v > 0 {
+			iv := int64(v)
+			if iv < 10000000000 {
+				return iv * 1000
+			}
+			return iv
+		}
+	case string:
+		str := strings.TrimSpace(v)
+		if str == "" || str == "null" {
+			return 0
+		}
+		if num, err := strconv.ParseInt(str, 10, 64); err == nil && num > 0 {
+			if num < 10000000000 {
+				return num * 1000
+			}
+			return num
+		}
+		for _, layout := range []string{
+			time.RFC3339Nano,
+			time.RFC3339,
+			"2006-01-02T15:04:05.000Z07:00",
+			"2006-01-02T15:04:05Z07:00",
+			"2006-01-02 15:04:05",
+			"2006-01-02",
+			"02/01/2006",
+			"02-01-2006",
+			"02.01.2006",
+			"02/01/06",
+			"2 Jan 2006",
+		} {
+			if t, err := time.Parse(layout, str); err == nil {
+				if t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 {
+					t = t.Add(12 * time.Hour)
+				}
+				return t.UnixMilli()
+			}
+		}
+		if rel := parseLectorXDRelativeDate(str); rel > 0 {
+			return rel
+		}
+		if rel := ParseSpanishOrEnglishDate(str); rel > 0 {
+			return rel
+		}
+	}
+	return 0
 }
 
 func parseLectorXDRelativeDate(dateStr string) int64 {

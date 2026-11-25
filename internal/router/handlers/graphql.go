@@ -116,6 +116,7 @@ var NativeGoExtensionInfo = map[string]NativeExtInfo{
 	"eu.kanade.tachiyomi.extension.es.jobsibe":              {Name: "Jobsibe", Lang: "es"},
 	"eu.kanade.tachiyomi.extension.es.zevep":                {Name: "Zevep", Lang: "es"},
 	"eu.kanade.tachiyomi.extension.es.lectorxd":             {Name: "LectorXD", Lang: "es"},
+	"eu.kanade.tachiyomi.extension.es.omniscientscan":       {Name: "Omniscient Scan", Lang: "es"},
 	"eu.kanade.tachiyomi.source.local":                     {Name: "Local Source", Lang: "all"},
 }
 
@@ -4619,12 +4620,18 @@ func HandleGraphQL(c *fiber.Ctx) error {
 				if chapterUrl == "" {
 					chapterUrl = realUrl
 				}
+				fetchedAtMillis := fetchedAt
+				if fetchedAtMillis > 0 && fetchedAtMillis < 10000000000 {
+					fetchedAtMillis *= 1000
+				}
 				if dateUpload <= 0 {
-					if fetchedAt > 0 {
-						dateUpload = fetchedAt * 1000
+					if fetchedAtMillis > 0 {
+						dateUpload = fetchedAtMillis
 					} else {
 						dateUpload = time.Now().UnixMilli()
 					}
+				} else if dateUpload < 10000000000 {
+					dateUpload *= 1000
 				}
 				if strings.TrimSpace(name) == "" {
 					if chapterNumber > 0 {
@@ -4647,7 +4654,7 @@ func HandleGraphQL(c *fiber.Ctx) error {
 					"isRead":        read,
 					"isDownloaded":  isDownloaded,
 					"isBookmarked":  bookmark,
-					"fetchedAt":     fetchedAt,
+					"fetchedAt":     fetchedAtMillis,
 					"uploadDate":    dateUpload,
 					"lastReadAt":    lastReadAt,
 					"lastPageRead":  lastPageRead,
@@ -6749,12 +6756,16 @@ func fetchMangaGraphQLNodes(ctx context.Context, filter MangaGraphQLFilter) ([]m
 
 		var latestFetchedChapter interface{} = nil
 		if maxFetchedAt > 0 {
+			latestFetchedMillis := maxFetchedAt
+			if latestFetchedMillis < 10000000000 {
+				latestFetchedMillis *= 1000
+			}
 			latestFetchedChapter = map[string]interface{}{
 				"id":         0,
 				"name":       "",
 				"url":        "",
 				"realUrl":    "",
-				"fetchedAt":  maxFetchedAt,
+				"fetchedAt":  latestFetchedMillis,
 				"__typename": "ChapterType",
 			}
 		}
@@ -6782,18 +6793,35 @@ func fetchMangaGraphQLNodes(ctx context.Context, filter MangaGraphQLFilter) ([]m
 		nowSec := time.Now().Unix()
 		var ageVal int64 = 0
 		if lastFetchedAt > 0 {
-			ageVal = nowSec - lastFetchedAt
+			lfSec := lastFetchedAt
+			if lfSec > 10000000000 {
+				lfSec /= 1000
+			}
+			ageVal = nowSec - lfSec
 		}
 		var chaptersAgeVal int64 = 0
 		if chaptersLastFetchedAt > 0 {
-			chaptersAgeVal = nowSec - chaptersLastFetchedAt
+			clfSec := chaptersLastFetchedAt
+			if clfSec > 10000000000 {
+				clfSec /= 1000
+			}
+			chaptersAgeVal = nowSec - clfSec
+		}
+
+		chaptersLastFetchedAtMillis := chaptersLastFetchedAt
+		if chaptersLastFetchedAtMillis > 0 && chaptersLastFetchedAtMillis < 10000000000 {
+			chaptersLastFetchedAtMillis *= 1000
+		}
+		lastFetchedAtMillis := lastFetchedAt
+		if lastFetchedAtMillis > 0 && lastFetchedAtMillis < 10000000000 {
+			lastFetchedAtMillis *= 1000
 		}
 
 		node := map[string]interface{}{
 			"id":                      id,
 			"age":                     ageVal,
 			"chaptersAge":             chaptersAgeVal,
-			"chaptersLastFetchedAt":   chaptersLastFetchedAt,
+			"chaptersLastFetchedAt":   chaptersLastFetchedAtMillis,
 			"title":                   title,
 			"thumbnailUrl":            "/api/v1/manga/" + fmt.Sprintf("%d", id) + "/thumbnail",
 			"thumbnailUrlLastFetched": thumbnailUrlLastFetched,
@@ -6809,7 +6837,7 @@ func fetchMangaGraphQLNodes(ctx context.Context, filter MangaGraphQLFilter) ([]m
 			"realUrl":                 realUrl,
 			"url":                     realUrl,
 			"updateStrategy":          "ALWAYS_UPDATE",
-			"lastFetchedAt":           lastFetchedAt,
+			"lastFetchedAt":           lastFetchedAtMillis,
 			"source":                  buildSourceMap(fmt.Sprintf("%d", sourceId), sourceName, sourceName, "all", false, true),
 			"unreadCount":             unreadCount,
 			"downloadCount":           downloadCount,
@@ -7001,12 +7029,18 @@ func fetchChaptersForMangaIDs(ctx context.Context, mangaIDs []int64, orderBy str
 			if chapterUrl == "" {
 				chapterUrl = realUrl
 			}
+			fetchedAtMillis := fetchedAt
+			if fetchedAtMillis > 0 && fetchedAtMillis < 10000000000 {
+				fetchedAtMillis *= 1000
+			}
 			if dateUpload <= 0 {
-				if fetchedAt > 0 {
-					dateUpload = fetchedAt * 1000
+				if fetchedAtMillis > 0 {
+					dateUpload = fetchedAtMillis
 				} else {
 					dateUpload = time.Now().UnixMilli()
 				}
+			} else if dateUpload < 10000000000 {
+				dateUpload *= 1000
 			}
 			if strings.TrimSpace(name) == "" {
 				if chapterNumber > 0 {
@@ -7056,7 +7090,7 @@ func fetchChaptersForMangaIDs(ctx context.Context, mangaIDs []int64, orderBy str
 				"isRead":        read,
 				"isDownloaded":  isDownloaded,
 				"isBookmarked":  bookmark,
-				"fetchedAt":     fetchedAt,
+				"fetchedAt":     fetchedAtMillis,
 				"uploadDate":    dateUpload,
 				"lastReadAt":    lastReadAt,
 				"lastPageRead":  lastPageRead,
@@ -7388,6 +7422,21 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 			chRealUrl = chUrl
 		}
 
+		fetchedAtMillis := cr.fetchedAt
+		if fetchedAtMillis > 0 && fetchedAtMillis < 10000000000 {
+			fetchedAtMillis *= 1000
+		}
+		uploadDate := cr.dateUpload
+		if uploadDate <= 0 {
+			if fetchedAtMillis > 0 {
+				uploadDate = fetchedAtMillis
+			} else {
+				uploadDate = time.Now().UnixMilli()
+			}
+		} else if uploadDate < 10000000000 {
+			uploadDate *= 1000
+		}
+
 		nodes = append(nodes, map[string]interface{}{
 			"id":            cr.id,
 			"name":          cr.name,
@@ -7400,8 +7449,8 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 			"isRead":        cr.read,
 			"isDownloaded":  cr.isDownloaded,
 			"isBookmarked":  cr.bookmark,
-			"fetchedAt":     cr.fetchedAt,
-			"uploadDate":    cr.dateUpload,
+			"fetchedAt":     fetchedAtMillis,
+			"uploadDate":    uploadDate,
 			"lastReadAt":    cr.lastReadAt,
 			"lastPageRead":  cr.lastPageRead,
 			"pageCount":     cr.pageCount,
@@ -7422,6 +7471,10 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 
 	if nodes == nil {
 		nodes = []map[string]interface{}{}
+	}
+
+	if maxFetchedAt > 0 && maxFetchedAt < 10000000000 {
+		maxFetchedAt *= 1000
 	}
 
 	return nodes, totalCount, maxFetchedAt, nil

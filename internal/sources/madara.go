@@ -299,19 +299,36 @@ func ParseSpanishOrEnglishDate(dateStr string) int64 {
 		return 0
 	}
 
+	// Strip common date/clock emojis and bullet symbols
+	for _, sym := range []string{"🕒", "📅", "⌛", "⌚", "•", "◈", "|", "🗓️", "⏱️"} {
+		dateStr = strings.ReplaceAll(dateStr, sym, "")
+	}
+	dateStr = strings.TrimSpace(dateStr)
+	if dateStr == "" {
+		return 0
+	}
+
 	lower := strings.ToLower(dateStr)
 	now := time.Now()
 
-	if lower == "hoy" || lower == "today" || lower == "new" {
+	if lower == "hoy" || lower == "today" || lower == "new" || lower == "ahora" || lower == "just now" || lower == "recién" || lower == "reciente" || lower == "justo ahora" {
 		return now.UnixMilli()
 	}
 	if lower == "ayer" || lower == "yesterday" {
 		return now.AddDate(0, 0, -1).UnixMilli()
 	}
 
+	// Normalize Spanish indefinite articles "un" / "una" to "1"
+	// e.g. "hace un día" -> "hace 1 día", "hace una hora" -> "hace 1 hora", "hace un mes" -> "hace 1 mes"
+	relLower := lower
+	relLower = strings.ReplaceAll(relLower, "hace un ", "hace 1 ")
+	relLower = strings.ReplaceAll(relLower, "hace una ", "hace 1 ")
+	relLower = strings.ReplaceAll(relLower, " un ", " 1 ")
+	relLower = strings.ReplaceAll(relLower, " una ", " 1 ")
+
 	// Check relative dates: "hace 2 días", "2 days ago", "1mo", "2mo", "1y", "3h", "30m", "hace 1 mes"
 	reRel := regexp.MustCompile(`(?i)(?:hace\s+)?(\d+)\s*([a-zA-Záéíóúñ]+)(?:\s+ago)?`)
-	if m := reRel.FindStringSubmatch(lower); len(m) == 3 {
+	if m := reRel.FindStringSubmatch(relLower); len(m) == 3 {
 		if num, err := strconv.Atoi(m[1]); err == nil && num > 0 {
 			unit := strings.ToLower(m[2])
 			switch {
@@ -369,10 +386,23 @@ func ParseSpanishOrEnglishDate(dateStr string) int64 {
 		"2/1/2006",
 		"02-01-2006",
 		"2-1-2006",
+		"02.01.2006",
+		"2.1.2006",
+		"02/01/06",
+		"2/1/06",
+		"02-01-06",
+		"2-1-06",
+		"02.01.06",
+		"2.1.06",
 		"2006-01-02",
+		"2006/01/02",
+		"2006.01.02",
 		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
 		"2006-01-02T15:04:05Z",
 		"2006-01-02T15:04:05Z07:00",
+		"02/01/2006 15:04",
+		"02/01/2006 15:04:05",
 		"02 Jan 2006 15:04",
 		"Jan 02, 2006 15:04",
 		"02 Jan 06",

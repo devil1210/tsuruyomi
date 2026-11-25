@@ -649,6 +649,12 @@ func FetchAndSaveMangaChapters(ctx context.Context, sourceID int64, mangaID int6
 				chDate := ch.DateUpload
 				if chDate < 0 {
 					chDate = 0
+				} else if chDate > 0 && chDate < 10000000000 {
+					chDate *= 1000
+				}
+				insertDate := chDate
+				if insertDate <= 0 {
+					insertDate = nowSec * 1000
 				}
 				chName := strings.TrimSpace(ch.Name)
 				if chName == "" {
@@ -670,8 +676,9 @@ func FetchAndSaveMangaChapters(ctx context.Context, sourceID int64, mangaID int6
 						scanlator = EXCLUDED.scanlator,
 						source_order = EXCLUDED.source_order,
 						date_upload = CASE 
-							WHEN EXCLUDED.date_upload > 0 THEN EXCLUDED.date_upload 
+							WHEN $10::bigint > 0 THEN $10::bigint
 							WHEN suwayomi.chapter.date_upload > 0 THEN suwayomi.chapter.date_upload 
+							WHEN suwayomi.chapter.fetched_at > 0 THEN suwayomi.chapter.fetched_at * 1000
 							ELSE EXCLUDED.date_upload 
 						END,
 						fetched_at = CASE 
@@ -680,7 +687,7 @@ func FetchAndSaveMangaChapters(ctx context.Context, sourceID int64, mangaID int6
 						END,
 						real_url = EXCLUDED.real_url
 					RETURNING id
-				`, ch.URL, chName, chDate, ch.ChapterNumber, ch.Scanlator, ch.SourceOrder, mangaID, nowSec, realURL).Scan(&chapterID)
+				`, ch.URL, chName, insertDate, ch.ChapterNumber, ch.Scanlator, ch.SourceOrder, mangaID, nowSec, realURL, chDate).Scan(&chapterID)
 
 				if err != nil {
 					log.Printf("[SOURCES] Error saving chapter %s for manga %d: %v", ch.URL, mangaID, err)
