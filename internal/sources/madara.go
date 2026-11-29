@@ -633,6 +633,48 @@ func (h *MadaraHandler) GetChapterList(ctx context.Context, mangaURL string) ([]
 		addChapter(s, a)
 	})
 
+	// Support modern Mangas No Sekai Tailwind chapter grid (.grid-capitulos > .contenedor-capitulo-miniatura)
+	if len(chapters) == 0 {
+		doc.Find("div.contenedor-capitulo-miniatura").Each(func(i int, s *goquery.Selection) {
+			a := s.Find("a.group[href], div.col-9 a[href]").Last()
+			if a.Length() == 0 {
+				a = s.Find("a[href]").First()
+			}
+			chURL, _ := a.Attr("href")
+			chName := strings.TrimSpace(s.Find("div.text-sm").First().Text())
+			if chName == "" {
+				chName = strings.TrimSpace(a.Text())
+			}
+			if chURL == "" || chName == "" {
+				return
+			}
+			cleanURL := chURL
+			if strings.HasPrefix(cleanURL, h.baseURL) {
+				cleanURL = strings.TrimPrefix(cleanURL, h.baseURL)
+			}
+			if seenCh[cleanURL] {
+				return
+			}
+			seenCh[cleanURL] = true
+			chNum := ParseChapterNumber(chName)
+			if chNum == 0 {
+				chNum = ParseChapterNumber(cleanURL)
+			}
+			dateStr := strings.TrimSpace(s.Find(".chapter-text time, time").First().Text())
+			var dateUpload int64
+			if dateStr != "" {
+				dateUpload = ParseSpanishOrEnglishDate(dateStr)
+			}
+			chapters = append(chapters, ChapterItem{
+				Name:          chName,
+				URL:           cleanURL,
+				RealURL:       chURL,
+				ChapterNumber: chNum,
+				DateUpload:    dateUpload,
+			})
+		})
+	}
+
 	if len(chapters) == 0 {
 		// 1. Try modern Madara AJAX endpoint: {mangaURL}/ajax/chapters/
 		ajaxChaptersURL := strings.TrimRight(fullURL, "/") + "/ajax/chapters/"

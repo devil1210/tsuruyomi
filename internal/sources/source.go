@@ -206,6 +206,10 @@ func Has(sourceID int64) bool {
 
 // FetchHTML retrieves the body of a URL with desktop browser headers.
 func FetchHTML(ctx context.Context, targetURL string, referer string) (string, error) {
+	if cached, ok := util.GetCachedHTML(targetURL); ok {
+		return cached, nil
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return "", err
@@ -249,14 +253,7 @@ func FetchHTML(ctx context.Context, targetURL string, referer string) (string, e
 	}
 	bodyStr := string(body)
 
-	isChallenge := resp.StatusCode == http.StatusForbidden ||
-		resp.StatusCode == http.StatusServiceUnavailable ||
-		(resp.StatusCode == http.StatusOK && (
-			strings.Contains(bodyStr, "Just a moment...") ||
-			strings.Contains(bodyStr, "challenges.cloudflare.com") ||
-			strings.Contains(bodyStr, "_cf_chl_opt") ||
-			strings.Contains(bodyStr, "cf-browser-verification") ||
-			strings.Contains(bodyStr, "challenge-running")))
+	isChallenge := util.IsCloudflareChallenge(resp.StatusCode, bodyStr)
 
 	if isChallenge && AppConfig != nil && AppConfig.FlareSolverr.Enabled {
 		log.Printf("[SOURCES] Cloudflare challenge encountered for %s (HTTP %d). Requesting FlareSolverr bypass...", targetURL, resp.StatusCode)
@@ -268,6 +265,9 @@ func FetchHTML(ctx context.Context, targetURL string, referer string) (string, e
 			return html, nil
 		}
 		log.Printf("[SOURCES] FlareSolverr challenge bypass warning: %v", solveErr)
+		if solveErr != nil {
+			return "", solveErr
+		}
 	}
 
 	if resp.StatusCode >= 400 {
@@ -356,14 +356,7 @@ func FetchHTMLPost(ctx context.Context, targetURL string, referer string, conten
 		return "", err
 	}
 
-	isChallenge := resp.StatusCode == http.StatusForbidden ||
-		resp.StatusCode == http.StatusServiceUnavailable ||
-		(resp.StatusCode == http.StatusOK && (
-			strings.Contains(respBody, "Just a moment...") ||
-			strings.Contains(respBody, "challenges.cloudflare.com") ||
-			strings.Contains(respBody, "_cf_chl_opt") ||
-			strings.Contains(respBody, "cf-browser-verification") ||
-			strings.Contains(respBody, "challenge-running")))
+	isChallenge := util.IsCloudflareChallenge(resp.StatusCode, respBody)
 
 	if isChallenge && AppConfig != nil && AppConfig.FlareSolverr.Enabled {
 		log.Printf("[SOURCES] Cloudflare challenge encountered on POST for %s (HTTP %d). Ensuring session...", targetURL, resp.StatusCode)
@@ -377,7 +370,7 @@ func FetchHTMLPost(ctx context.Context, targetURL string, referer string, conten
 		newCookies, newUA, solveErr := util.EnsureSession(ctx, AppConfig, ref)
 		if solveErr == nil && len(newCookies) > 0 {
 			retryResp, retryBody, retryErr := doPost(newCookies, newUA)
-			if retryErr == nil && retryResp.StatusCode < 400 && !strings.Contains(retryBody, "Just a moment...") {
+			if retryErr == nil && retryResp.StatusCode < 400 && !util.IsCloudflareChallenge(retryResp.StatusCode, retryBody) {
 				return retryBody, nil
 			}
 		}

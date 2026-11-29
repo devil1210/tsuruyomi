@@ -52,6 +52,12 @@ type domainSession struct {
 	Cookies   []FlareSolverrCookie
 	UserAgent string
 	ExpiresAt time.Time
+	SolvedAt  time.Time
+}
+
+type cachedHTML struct {
+	HTML      string
+	ExpiresAt time.Time
 }
 
 type challengeResult struct {
@@ -61,14 +67,74 @@ type challengeResult struct {
 	HTML      string
 }
 
-const defaultSessionTTL = 1 * time.Hour
+const (
+	defaultSessionTTL = 1 * time.Hour
+	defaultHTMLTTL    = 2 * time.Minute
+)
 
 var (
 	sessionCache    = make(map[string]*domainSession)
 	sessionCacheMu  sync.RWMutex
+	htmlCache       = make(map[string]cachedHTML)
+	htmlCacheMu     sync.RWMutex
 	sfGroup         singleflight.Group
 	flareSolverrSem = make(chan struct{}, 1)
 )
+
+// IsCloudflareChallenge returns true when an HTTP response is an actual Cloudflare interstitial challenge.
+// On HTTP 200, embedded Turnstile scripts (challenges.cloudflare.com/turnstile/...) on normal pages
+// must NOT be treated as a full-page challenge.
+func IsCloudflareChallenge(statusCode int, body string) bool {
+	if statusCode == http.StatusForbidden || statusCode == http.StatusServiceUnavailable {
+		return true
+	}
+	if statusCode != http.StatusOK || body == "" {
+		return false
+	}
+	return strings.Contains(body, "Just a moment...") ||
+		strings.Contains(body, "_cf_chl_opt") ||
+		strings.Contains(body, "cf-browser-verification") ||
+		strings.Contains(body, "challenge-running") ||
+		strings.Contains(body, "Checking if the site connection is secure") ||
+		strings.Contains(body, "Enable JavaScript and cookies to continue")
+}
+
+func normalizeHTMLCacheKey(rawURL string) string {
+	return strings.TrimRight(strings.TrimSpace(rawURL), "/")
+}
+
+// GetCachedHTML returns recently resolved HTML for targetURL (e.g. from FlareSolverr solution.response).
+func GetCachedHTML(targetURL string) (string, bool) {
+	key := normalizeHTMLCacheKey(targetURL)
+	if key == "" {
+		return "", false
+	}
+	htmlCacheMu.RLock()
+	entry, ok := htmlCache[key]
+	htmlCacheMu.RUnlock()
+	if !ok || time.Now().After(entry.ExpiresAt) {
+		if ok {
+			htmlCacheMu.Lock()
+			delete(htmlCache, key)
+			htmlCacheMu.Unlock()
+		}
+		return "", false
+	}
+	return entry.HTML, true
+}
+
+func setCachedHTML(targetURL, html string) {
+	key := normalizeHTMLCacheKey(targetURL)
+	if key == "" || len(html) == 0 {
+		return
+	}
+	htmlCacheMu.Lock()
+	htmlCache[key] = cachedHTML{
+		HTML:      html,
+		ExpiresAt: time.Now().Add(defaultHTMLTTL),
+	}
+	htmlCacheMu.Unlock()
+}
 
 func extractDomain(rawURL string) string {
 	u, err := url.Parse(rawURL)
@@ -165,6 +231,7 @@ func setSession(domain string, cookies []FlareSolverrCookie, userAgent string, t
 		Cookies:   copied,
 		UserAgent: userAgent,
 		ExpiresAt: time.Now().Add(ttl),
+		SolvedAt:  time.Now(),
 	}
 	sessionCache[domain] = entry
 
@@ -598,11 +665,7 @@ func fetchHTMLWithSession(ctx context.Context, targetURL, referer string, cookie
 	}
 
 	strBody := string(body)
-	if strings.Contains(strBody, "Just a moment...") ||
-		strings.Contains(strBody, "challenges.cloudflare.com") ||
-		strings.Contains(strBody, "_cf_chl_opt") ||
-		strings.Contains(strBody, "cf-browser-verification") ||
-		strings.Contains(strBody, "challenge-running") {
+	if IsCloudflareChallenge(resp.StatusCode, strBody) {
 		return "", fmt.Errorf("cloudflare challenge present in response")
 	}
 
@@ -611,7 +674,7 @@ func fetchHTMLWithSession(ctx context.Context, targetURL, referer string, cookie
 
 // SolveAndFetchHTML queries FlareSolverr / Byparr to bypass Cloudflare and return the page HTML directly.
 // It deduplicates concurrent solves via singleflight, limits concurrency via semaphore,
-// and reuses cached domain sessions.
+// and reuses cached domain sessions and resolved HTML.
 func SolveAndFetchHTML(ctx context.Context, cfg *config.Config, targetURL string, referer string) (string, error) {
 	if cfg == nil || !cfg.FlareSolverr.Enabled {
 		return "", fmt.Errorf("FlareSolverr is not enabled")
@@ -623,6 +686,7 @@ func SolveAndFetchHTML(ctx context.Context, cfg *config.Config, targetURL string
 			log.Printf("[FLARESOLVERR] Using cached session for %s HTML", domain)
 			html, err := fetchHTMLWithSession(ctx, targetURL, referer, cookies, ua)
 			if err == nil && len(html) > 0 {
+				setCachedHTML(targetURL, html)
 				return html, nil
 			}
 			log.Printf("[FLARESOLVERR] Cached session failed for %s HTML (%v), invalidating...", domain, err)
@@ -630,35 +694,88 @@ func SolveAndFetchHTML(ctx context.Context, cfg *config.Config, targetURL string
 		}
 	}
 
-	res, err := resolveChallengeSingleflight(ctx, cfg, targetURL, domain)
-	if err != nil {
-		return "", err
+	// Use URL-scoped singleflight when solving a specific HTML page so different manga URLs
+	// don't coalesce onto a single manga's HTML, while identical concurrent URLs share one Byparr call.
+	sfKey := normalizeHTMLCacheKey(targetURL)
+	if sfKey == "" {
+		sfKey = domain
 	}
 
-	cleanTarget := strings.TrimRight(targetURL, "/")
-	cleanResURL := strings.TrimRight(res.URL, "/")
+	v, err, _ := sfGroup.Do("html:"+sfKey, func() (any, error) {
+		if cached, ok := GetCachedHTML(targetURL); ok {
+			return &challengeResult{URL: targetURL, HTML: cached}, nil
+		}
 
-	// If FlareSolverr directly solved this target URL and returned its HTML, reuse it directly
-	if (cleanResURL == cleanTarget || res.URL == targetURL) && len(res.HTML) > 0 {
+		select {
+		case flareSolverrSem <- struct{}{}:
+			defer func() { <-flareSolverrSem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+
+		if cached, ok := GetCachedHTML(targetURL); ok {
+			return &challengeResult{URL: targetURL, HTML: cached}, nil
+		}
+
+		// Re-check domain session after acquiring semaphore in case a concurrent
+		// request for another URL on the same domain just solved Cloudflare.
+		if domain != "" {
+			if cookies, ua, ok := getSession(domain); ok && len(cookies) > 0 {
+				if html, fetchErr := fetchHTMLWithSession(ctx, targetURL, referer, cookies, ua); fetchErr == nil && len(html) > 0 {
+					setCachedHTML(targetURL, html)
+					return &challengeResult{Cookies: cookies, UserAgent: ua, URL: targetURL, HTML: html}, nil
+				}
+			}
+		}
+
+		log.Printf("[FLARESOLVERR] Solving challenge for %s (%s)", domain, targetURL)
+		cookies, ua, html, solveErr := solveCloudflareChallengeWithHTML(ctx, cfg, targetURL)
+		if solveErr != nil {
+			return nil, solveErr
+		}
+
+		if len(cookies) > 0 {
+			setSession(domain, cookies, ua, defaultSessionTTL)
+			log.Printf("[FLARESOLVERR] Solved and cached session for %s (%d cookies)", domain, len(cookies))
+		}
+		if len(html) > 0 && !IsCloudflareChallenge(http.StatusOK, html) {
+			setCachedHTML(targetURL, html)
+		}
+
+		return &challengeResult{
+			Cookies:   cookies,
+			UserAgent: ua,
+			URL:       targetURL,
+			HTML:      html,
+		}, nil
+	})
+
+	if err != nil {
+		return "", fmt.Errorf("failed to solve challenge for %s: %w", domain, err)
+	}
+
+	res, ok := v.(*challengeResult)
+	if !ok {
+		return "", fmt.Errorf("unexpected challenge result for %s", domain)
+	}
+
+	if len(res.HTML) > 0 && !IsCloudflareChallenge(http.StatusOK, res.HTML) {
 		return res.HTML, nil
 	}
 
-	// Otherwise (e.g. concurrent request with different URL or challenge solved on root),
-	// fetch using the freshly solved session cookies
-	html, err := fetchHTMLWithSession(ctx, targetURL, referer, res.Cookies, res.UserAgent)
-	if err == nil && len(html) > 0 {
-		return html, nil
+	// Fallback: fetch once with the freshly solved cookies (do NOT re-enter Byparr on failure)
+	if len(res.Cookies) > 0 {
+		html, fetchErr := fetchHTMLWithSession(ctx, targetURL, referer, res.Cookies, res.UserAgent)
+		if fetchErr == nil && len(html) > 0 {
+			setCachedHTML(targetURL, html)
+			return html, nil
+		}
+		if fetchErr != nil {
+			return "", fmt.Errorf("fetching HTML with resolved session failed: %w", fetchErr)
+		}
 	}
 
-	if len(res.HTML) > 0 {
-		return res.HTML, nil
-	}
-
-	if err != nil {
-		return "", fmt.Errorf("fetching HTML with resolved session failed: %w", err)
-	}
-
-	return "", fmt.Errorf("no HTML content returned by FlareSolverr")
+	return "", fmt.Errorf("no HTML returned from FlareSolverr for %s", targetURL)
 }
 
 // ExtractJSONFromHTML extracts raw JSON from an HTML response (e.g. if Chrome wrapped JSON in <pre> tags).

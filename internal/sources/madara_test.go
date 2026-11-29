@@ -200,3 +200,71 @@ func TestMadaraAlternativeNamesSearch(t *testing.T) {
 		t.Errorf("unexpected second result: %+v", results[1])
 	}
 }
+
+func TestMangasNoSekaiChapterParsing(t *testing.T) {
+	mockHTML := `
+	<html>
+	<head>
+		<script id="cfturnstile-js" src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script>
+	</head>
+	<body>
+		<div class="grid-capitulos gap-3 my-3">
+			<div class="contenedor-capitulo-miniatura gap-4 border-chapter pd-3">
+				<div class="col-9 pl-0" style="display: flex;">
+					<a href="/manga/test-serie/capitulo-15-2/">
+						<img width="100" class="capitulo-miniatura" src="https://imagenes.mangasnosekai.com/thumb.png">
+					</a>
+					<a href="/manga/test-serie/capitulo-15-2/" class="group flex items-center gap-4 py-1">
+						<div class="w-full flex flex-col pl-3 pt-3">
+							<div class="text-sm text-gray-200 group-hover:text-white">Capítulo 15.2</div>
+							<div class="chapter-text text-xs text-gray-400">
+								<time><i>abril 28, 2026</i></time>
+							</div>
+						</div>
+					</a>
+				</div>
+			</div>
+			<div class="contenedor-capitulo-miniatura gap-4 border-chapter pd-3">
+				<div class="col-9 pl-0" style="display: flex;">
+					<a href="/manga/test-serie/capitulo-15-1/" class="group flex items-center gap-4 py-1">
+						<div class="w-full flex flex-col pl-3 pt-3">
+							<div class="text-sm text-gray-200 group-hover:text-white">Capítulo 15.1</div>
+							<div class="chapter-text text-xs text-gray-400">
+								<time><i>abril 21, 2026</i></time>
+							</div>
+						</div>
+					</a>
+				</div>
+			</div>
+		</div>
+	</body>
+	</html>
+	`
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manga/test-serie" {
+			t.Errorf("unexpected extra request to %s (expected only initial page)", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(mockHTML))
+	}))
+	defer mockServer.Close()
+
+	handler := NewMadaraHandler("Mangas No Sekai", mockServer.URL)
+	chapters, err := handler.GetChapterList(context.Background(), "/manga/test-serie")
+	if err != nil {
+		t.Fatalf("GetChapterList failed: %v", err)
+	}
+	if len(chapters) != 2 {
+		t.Fatalf("expected 2 chapters, got %d", len(chapters))
+	}
+	if chapters[0].Name != "Capítulo 15.2" || chapters[0].ChapterNumber != 15.2 {
+		t.Errorf("unexpected first chapter: %+v", chapters[0])
+	}
+	if chapters[0].DateUpload == 0 {
+		t.Errorf("expected parsed DateUpload > 0 for 'abril 28, 2026'")
+	}
+	if chapters[1].Name != "Capítulo 15.1" || chapters[1].ChapterNumber != 15.1 {
+		t.Errorf("unexpected second chapter: %+v", chapters[1])
+	}
+}

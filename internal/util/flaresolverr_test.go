@@ -372,4 +372,23 @@ func TestSolveAndFetchHTML_ConcurrentSingleflight(t *testing.T) {
 	}
 }
 
+func TestIsCloudflareChallenge(t *testing.T) {
+	// Normal page embedding WordPress Turnstile plugin on HTTP 200 must NOT trigger challenge
+	normalTurnstileHTML := `<html><head><link rel="dns-prefetch" href="//challenges.cloudflare.com"><script id="cfturnstile-js" src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"></script></head><body><div class="grid-capitulos">Capítulo 1</div></body></html>`
+	if IsCloudflareChallenge(http.StatusOK, normalTurnstileHTML) {
+		t.Errorf("expected embedded Turnstile script on HTTP 200 NOT to be flagged as a Cloudflare challenge")
+	}
+
+	// Real Cloudflare interstitials MUST trigger
+	if !IsCloudflareChallenge(http.StatusOK, `<html><title>Just a moment...</title></html>`) {
+		t.Errorf("expected 'Just a moment...' on HTTP 200 to be flagged as a challenge")
+	}
+	if !IsCloudflareChallenge(http.StatusOK, `<script>window._cf_chl_opt={};</script>`) {
+		t.Errorf("expected '_cf_chl_opt' on HTTP 200 to be flagged as a challenge")
+	}
+	if !IsCloudflareChallenge(http.StatusForbidden, `<html>Access denied</html>`) {
+		t.Errorf("expected HTTP 403 to be flagged as a challenge")
+	}
+}
+
 
