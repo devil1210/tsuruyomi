@@ -963,10 +963,12 @@ func RestoreFromProtoBackupWithProgress(ctx context.Context, pb *ProtoBackup, on
 			}
 		}
 
-		// Update or insert into suwayomi.mangauser
+		// Update or insert into suwayomi.mangauser (in_library_at is stored in Unix seconds)
 		dateAdded := m.DateAdded
-		if dateAdded == 0 {
-			dateAdded = time.Now().UnixMilli()
+		if dateAdded <= 0 {
+			dateAdded = time.Now().Unix()
+		} else if dateAdded > 10000000000 {
+			dateAdded /= 1000
 		}
 		_, err = tx.Exec(ctx, `
 			INSERT INTO suwayomi.mangauser (manga, user_id, in_library, in_library_at, viewer, chapter_flags, version, last_modified_at)
@@ -998,12 +1000,16 @@ func RestoreFromProtoBackupWithProgress(ctx context.Context, pb *ProtoBackup, on
 			var chapterID int64
 			err := tx.QueryRow(ctx, "SELECT id FROM suwayomi.chapter WHERE manga = $1 AND url = $2", mangaID, ch.URL).Scan(&chapterID)
 			if err != nil || chapterID == 0 {
+				dateFetch := ch.DateFetch
+				if dateFetch > 10000000000 {
+					dateFetch /= 1000
+				}
 				err = tx.QueryRow(ctx, `
 					INSERT INTO suwayomi.chapter (manga, url, name, scanlator, date_upload, chapter_number, source_order, fetched_at, memo)
 					VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}')
 					ON CONFLICT (url, manga) DO UPDATE SET name = EXCLUDED.name
 					RETURNING id
-				`, mangaID, ch.URL, ch.Name, ch.Scanlator, ch.DateUpload, ch.ChapterNumber, ch.SourceOrder, ch.DateFetch).Scan(&chapterID)
+				`, mangaID, ch.URL, ch.Name, ch.Scanlator, ch.DateUpload, ch.ChapterNumber, ch.SourceOrder, dateFetch).Scan(&chapterID)
 				if err != nil {
 					log.Printf("[BACKUP] Error inserting chapter %q: %v\n", ch.Name, err)
 					continue
@@ -1111,6 +1117,9 @@ func ExportProtoBackup(ctx context.Context) (*ProtoBackup, error) {
 					}
 				}
 
+				if inLibAt > 0 && inLibAt < 10000000000 {
+					inLibAt *= 1000
+				}
 				m := ProtoBackupManga{
 					Source:       source,
 					URL:          url,
@@ -1158,6 +1167,9 @@ func ExportProtoBackup(ctx context.Context) (*ProtoBackup, error) {
 						var lastPage, dateFetch, dateUpload, srcOrder, lastRead int64
 						var chNum float32
 						if err := rowsCh.Scan(&chURL, &chName, &scanlator, &read, &bookmark, &lastPage, &dateFetch, &dateUpload, &chNum, &srcOrder, &lastRead); err == nil {
+							if dateFetch > 0 && dateFetch < 10000000000 {
+								dateFetch *= 1000
+							}
 							m.Chapters = append(m.Chapters, ProtoBackupChapter{
 								URL:           chURL,
 								Name:          chName,

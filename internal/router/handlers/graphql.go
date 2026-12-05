@@ -2300,7 +2300,7 @@ func HandleGraphQL(c *fiber.Ctx) error {
 		var maxFetchedAt int64
 		if database.DB != nil {
 			_ = database.DB.QueryRow(c.Context(), `
-				SELECT COALESCE(MAX(c.fetched_at), 0)
+				SELECT COALESCE(MAX(CASE WHEN c.fetched_at > 10000000000 THEN c.fetched_at / 1000 ELSE c.fetched_at END), 0)
 				FROM suwayomi.chapter c
 				INNER JOIN suwayomi.mangauser mu ON c.manga = mu.manga
 				WHERE COALESCE(mu.in_library, false) = true
@@ -4630,19 +4630,7 @@ func HandleGraphQL(c *fiber.Ctx) error {
 				if chapterUrl == "" {
 					chapterUrl = realUrl
 				}
-				fetchedAtMillis := fetchedAt
-				if fetchedAtMillis > 0 && fetchedAtMillis < 10000000000 {
-					fetchedAtMillis *= 1000
-				}
-				if dateUpload <= 0 {
-					if fetchedAtMillis > 0 {
-						dateUpload = fetchedAtMillis
-					} else {
-						dateUpload = time.Now().UnixMilli()
-					}
-				} else if dateUpload < 10000000000 {
-					dateUpload *= 1000
-				}
+				fetchedAtSec, uploadDateMs := normalizeGraphQLChapterTimestamps(fetchedAt, dateUpload)
 				if strings.TrimSpace(name) == "" {
 					if chapterNumber > 0 {
 						name = fmt.Sprintf("Capítulo %g", chapterNumber)
@@ -4664,8 +4652,8 @@ func HandleGraphQL(c *fiber.Ctx) error {
 					"isRead":        read,
 					"isDownloaded":  isDownloaded,
 					"isBookmarked":  bookmark,
-					"fetchedAt":     fetchedAtMillis,
-					"uploadDate":    dateUpload,
+					"fetchedAt":     fetchedAtSec,
+					"uploadDate":    uploadDateMs,
 					"lastReadAt":    lastReadAt,
 					"lastPageRead":  lastPageRead,
 					"pageCount":     pageCount,
@@ -6766,16 +6754,16 @@ func fetchMangaGraphQLNodes(ctx context.Context, filter MangaGraphQLFilter) ([]m
 
 		var latestFetchedChapter interface{} = nil
 		if maxFetchedAt > 0 {
-			latestFetchedMillis := maxFetchedAt
-			if latestFetchedMillis < 10000000000 {
-				latestFetchedMillis *= 1000
+			latestFetchedSec := maxFetchedAt
+			if latestFetchedSec > 10000000000 {
+				latestFetchedSec /= 1000
 			}
 			latestFetchedChapter = map[string]interface{}{
 				"id":         0,
 				"name":       "",
 				"url":        "",
 				"realUrl":    "",
-				"fetchedAt":  latestFetchedMillis,
+				"fetchedAt":  latestFetchedSec,
 				"__typename": "ChapterType",
 			}
 		}
@@ -7039,19 +7027,7 @@ func fetchChaptersForMangaIDs(ctx context.Context, mangaIDs []int64, orderBy str
 			if chapterUrl == "" {
 				chapterUrl = realUrl
 			}
-			fetchedAtMillis := fetchedAt
-			if fetchedAtMillis > 0 && fetchedAtMillis < 10000000000 {
-				fetchedAtMillis *= 1000
-			}
-			if dateUpload <= 0 {
-				if fetchedAtMillis > 0 {
-					dateUpload = fetchedAtMillis
-				} else {
-					dateUpload = time.Now().UnixMilli()
-				}
-			} else if dateUpload < 10000000000 {
-				dateUpload *= 1000
-			}
+			fetchedAtSec, uploadDateMs := normalizeGraphQLChapterTimestamps(fetchedAt, dateUpload)
 			if strings.TrimSpace(name) == "" {
 				if chapterNumber > 0 {
 					name = fmt.Sprintf("Capítulo %g", chapterNumber)
@@ -7100,8 +7076,8 @@ func fetchChaptersForMangaIDs(ctx context.Context, mangaIDs []int64, orderBy str
 				"isRead":        read,
 				"isDownloaded":  isDownloaded,
 				"isBookmarked":  bookmark,
-				"fetchedAt":     fetchedAtMillis,
-				"uploadDate":    dateUpload,
+				"fetchedAt":     fetchedAtSec,
+				"uploadDate":    uploadDateMs,
 				"lastReadAt":    lastReadAt,
 				"lastPageRead":  lastPageRead,
 				"pageCount":     pageCount,
@@ -7307,14 +7283,19 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 			}
 		}
 	} else {
-		// Updates: recent library chapters
+		// Updates: recent library chapters fetched after the manga was added to library
+		const updatesWhere = `
+			COALESCE(mu.in_library, false) = true
+			AND (CASE WHEN c.fetched_at > 10000000000 THEN c.fetched_at / 1000 ELSE c.fetched_at END) >
+				(CASE WHEN COALESCE(mu.in_library_at, 0) > 10000000000 THEN mu.in_library_at / 1000 ELSE COALESCE(mu.in_library_at, 0) END)
+		`
 		_ = database.DB.QueryRow(ctx, `
-			SELECT COUNT(*), COALESCE(MAX(c.fetched_at), 0)
+			SELECT COUNT(*), COALESCE(MAX(CASE WHEN c.fetched_at > 10000000000 THEN c.fetched_at / 1000 ELSE c.fetched_at END), 0)
 			FROM suwayomi.chapter c
 			INNER JOIN suwayomi.manga m ON c.manga = m.id
 			INNER JOIN suwayomi.mangauser mu ON m.id = mu.manga
-			WHERE COALESCE(mu.in_library, false) = true
-		`).Scan(&totalCount, &maxFetchedAt)
+			WHERE `+updatesWhere,
+		).Scan(&totalCount, &maxFetchedAt)
 
 		q := `
 			SELECT 
@@ -7326,8 +7307,8 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 			INNER JOIN suwayomi.manga m ON c.manga = m.id
 			INNER JOIN suwayomi.mangauser mu ON m.id = mu.manga
 			LEFT JOIN suwayomi.chapteruser cu ON c.id = cu.chapter
-			WHERE COALESCE(mu.in_library, false) = true
-			ORDER BY c.fetched_at DESC, c.source_order DESC
+			WHERE ` + updatesWhere + `
+			ORDER BY (CASE WHEN c.fetched_at > 10000000000 THEN c.fetched_at / 1000 ELSE c.fetched_at END) DESC, c.source_order DESC
 			LIMIT $1 OFFSET $2
 		`
 		r, err := database.DB.Query(ctx, q, limit, offset)
@@ -7432,20 +7413,7 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 			chRealUrl = chUrl
 		}
 
-		fetchedAtMillis := cr.fetchedAt
-		if fetchedAtMillis > 0 && fetchedAtMillis < 10000000000 {
-			fetchedAtMillis *= 1000
-		}
-		uploadDate := cr.dateUpload
-		if uploadDate <= 0 {
-			if fetchedAtMillis > 0 {
-				uploadDate = fetchedAtMillis
-			} else {
-				uploadDate = time.Now().UnixMilli()
-			}
-		} else if uploadDate < 10000000000 {
-			uploadDate *= 1000
-		}
+		fetchedAtSec, uploadDate := normalizeGraphQLChapterTimestamps(cr.fetchedAt, cr.dateUpload)
 
 		nodes = append(nodes, map[string]interface{}{
 			"id":            cr.id,
@@ -7459,7 +7427,7 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 			"isRead":        cr.read,
 			"isDownloaded":  cr.isDownloaded,
 			"isBookmarked":  cr.bookmark,
-			"fetchedAt":     fetchedAtMillis,
+			"fetchedAt":     fetchedAtSec,
 			"uploadDate":    uploadDate,
 			"lastReadAt":    cr.lastReadAt,
 			"lastPageRead":  cr.lastPageRead,
@@ -7488,6 +7456,24 @@ func fetchUpdatesOrHistoryChapters(ctx context.Context, isHistory bool, limit, o
 	}
 
 	return nodes, totalCount, maxFetchedAt, nil
+}
+
+// normalizeGraphQLChapterTimestamps returns fetchedAt in Unix seconds (matching Suwayomi's ChapterType)
+// and uploadDate in Unix milliseconds.
+func normalizeGraphQLChapterTimestamps(fetchedAt, dateUpload int64) (int64, int64) {
+	if fetchedAt > 10000000000 {
+		fetchedAt /= 1000
+	}
+	if dateUpload <= 0 {
+		if fetchedAt > 0 {
+			dateUpload = fetchedAt * 1000
+		} else {
+			dateUpload = time.Now().UnixMilli()
+		}
+	} else if dateUpload < 10000000000 {
+		dateUpload *= 1000
+	}
+	return fetchedAt, dateUpload
 }
 
 

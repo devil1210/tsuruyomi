@@ -45,6 +45,8 @@ func Connect(ctx context.Context, cfg config.DatabaseConfig) error {
 	DB = pool
 	// Ensure chapter source_order is normalized without gaps or duplicate values
 	_ = EnsureCleanChapterSourceOrders(ctx)
+	// Ensure fetched_at and in_library_at are normalized to Unix seconds
+	_ = EnsureNormalizedChapterTimestamps(ctx)
 
 	return nil
 }

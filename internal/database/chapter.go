@@ -49,18 +49,7 @@ func GetChaptersByMangaID(ctx context.Context, mangaId int) ([]models.ChapterDat
 		if c.ChapterNumber <= 0 && c.Index > 0 {
 			c.ChapterNumber = float32(c.Index)
 		}
-		if c.FetchedAt > 0 && c.FetchedAt < 10000000000 {
-			c.FetchedAt *= 1000
-		}
-		if c.UploadDate <= 0 {
-			if c.FetchedAt > 0 {
-				c.UploadDate = c.FetchedAt
-			} else {
-				c.UploadDate = time.Now().UnixMilli()
-			}
-		} else if c.UploadDate < 10000000000 {
-			c.UploadDate *= 1000
-		}
+		normalizeChapterTimestamps(&c.FetchedAt, &c.UploadDate)
 		if strings.TrimSpace(c.Name) == "" {
 			if c.ChapterNumber > 0 {
 				c.Name = fmt.Sprintf("Capítulo %g", c.ChapterNumber)
@@ -113,18 +102,7 @@ func GetChapterByMangaAndIndex(ctx context.Context, mangaId int, chapterIndex in
 	if c.ChapterNumber <= 0 && c.Index > 0 {
 		c.ChapterNumber = float32(c.Index)
 	}
-	if c.FetchedAt > 0 && c.FetchedAt < 10000000000 {
-		c.FetchedAt *= 1000
-	}
-	if c.UploadDate <= 0 {
-		if c.FetchedAt > 0 {
-			c.UploadDate = c.FetchedAt
-		} else {
-			c.UploadDate = time.Now().UnixMilli()
-		}
-	} else if c.UploadDate < 10000000000 {
-		c.UploadDate *= 1000
-	}
+	normalizeChapterTimestamps(&c.FetchedAt, &c.UploadDate)
 	c.Meta = map[string]string{}
 	return &c, nil
 }
@@ -213,18 +191,7 @@ func GetRecentChapters(ctx context.Context, pageNum int) (*models.PaginatedList[
 		}
 
 		mc.Chapter.MangaID = mc.Manga.ID
-		if mc.Chapter.FetchedAt > 0 && mc.Chapter.FetchedAt < 10000000000 {
-			mc.Chapter.FetchedAt *= 1000
-		}
-		if mc.Chapter.UploadDate <= 0 {
-			if mc.Chapter.FetchedAt > 0 {
-				mc.Chapter.UploadDate = mc.Chapter.FetchedAt
-			} else {
-				mc.Chapter.UploadDate = time.Now().UnixMilli()
-			}
-		} else if mc.Chapter.UploadDate < 10000000000 {
-			mc.Chapter.UploadDate *= 1000
-		}
+		normalizeChapterTimestamps(&mc.Chapter.FetchedAt, &mc.Chapter.UploadDate)
 		mc.Chapter.Meta = map[string]string{}
 		mc.Manga.SourceID = fmt.Sprintf("%d", sourceID)
 		mc.Manga.Status = models.MangaStatusFromInt(statusInt)
@@ -295,6 +262,58 @@ func EnsureCleanChapterSourceOrders(ctx context.Context) error {
 	if err2 == nil && tag2.RowsAffected() > 0 {
 		fmt.Printf("[DATABASE] Backfilled chapter_number for %d chapters with 0/-1\n", tag2.RowsAffected())
 	}
+	return nil
+}
+
+// normalizeChapterTimestamps ensures fetchedAt is in Unix seconds (as expected by Suwayomi API)
+// and uploadDate is in Unix milliseconds.
+func normalizeChapterTimestamps(fetchedAt, uploadDate *int64) {
+	if *fetchedAt > 10000000000 {
+		*fetchedAt /= 1000
+	}
+	if *uploadDate <= 0 {
+		if *fetchedAt > 0 {
+			*uploadDate = *fetchedAt * 1000
+		} else {
+			*uploadDate = time.Now().UnixMilli()
+		}
+	} else if *uploadDate < 10000000000 {
+		*uploadDate *= 1000
+	}
+}
+
+// EnsureNormalizedChapterTimestamps converts any legacy millisecond-precision fetched_at
+// or in_library_at values (e.g. from backup imports) into Unix seconds so SQL ordering
+// and comparisons against in_library_at are consistent.
+func EnsureNormalizedChapterTimestamps(ctx context.Context) error {
+	if DB == nil {
+		return nil
+	}
+
+	tag1, err := DB.Exec(ctx, `
+		UPDATE suwayomi.chapter
+		SET fetched_at = fetched_at / 1000
+		WHERE fetched_at > 10000000000
+	`)
+	if err != nil {
+		return fmt.Errorf("normalizing chapter fetched_at: %w", err)
+	}
+	if tag1.RowsAffected() > 0 {
+		fmt.Printf("[DATABASE] Normalized fetched_at to seconds for %d chapters\n", tag1.RowsAffected())
+	}
+
+	tag2, err := DB.Exec(ctx, `
+		UPDATE suwayomi.mangauser
+		SET in_library_at = in_library_at / 1000
+		WHERE in_library_at > 10000000000
+	`)
+	if err != nil {
+		return fmt.Errorf("normalizing mangauser in_library_at: %w", err)
+	}
+	if tag2.RowsAffected() > 0 {
+		fmt.Printf("[DATABASE] Normalized in_library_at to seconds for %d library entries\n", tag2.RowsAffected())
+	}
+
 	return nil
 }
 
